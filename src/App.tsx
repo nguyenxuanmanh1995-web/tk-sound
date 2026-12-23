@@ -197,6 +197,10 @@ export function App() {
     }));
   };
 
+  const handleClearSchedules = () => {
+    setState((prev) => ({ ...prev, schedules: [] }));
+  };
+
   const handleDeleteSchedule = (id: string) => {
     setState((prev) => ({
       ...prev,
@@ -305,6 +309,7 @@ export function App() {
             settings={state.settings}
             onAddSchedules={handleAddSchedules}
             onDeleteSchedule={handleDeleteSchedule}
+            onClearSchedules={handleClearSchedules}
             onQuickNoteTake={handleQuickNoteTake}
             onOpenSettings={() => setActiveTab('settings')}
           />

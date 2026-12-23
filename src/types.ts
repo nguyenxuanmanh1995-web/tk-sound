@@ -32,6 +32,8 @@ export interface Scene {
   micNotes: string;
   soundWarnings: string[];
   hasHighMicCount: boolean;
+  /** Nguyên văn đoạn kịch bản của phân đoạn */
+  scriptText?: string;
 }
 
 export interface ScriptProject {
