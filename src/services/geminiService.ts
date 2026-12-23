@@ -1,4 +1,4 @@
-import type { OffTrackItem, OffTrackType, Scene, ScheduleDay, ScriptProject } from '../types';
+import type { BulkChange, OffRevision, OffTrackItem, OffTrackType, Scene, ScheduleDay, ScriptProject } from '../types';
 
 interface GeminiResponse {
   candidates?: Array<{
@@ -341,12 +341,18 @@ ${scriptText}
 """`;
 }
 
+function formatLearnedRules(rules: string[]): string {
+  if (!rules.length) return '';
+  return `QUY TẮC NGƯỜI DÙNG ĐÃ DẠY (ưu tiên cao hơn các mục ở trên):\n${rules.map((r) => `- ${r}`).join('\n')}\n\n`;
+}
+
 function buildOffPrompt(
   chunkText: string,
   fileName: string,
   chunkIndex: number,
   chunkCount: number,
-  isB503: boolean
+  isB503: boolean,
+  learnedRules: string[] = []
 ): string {
   const b503Rule = isB503
     ? `\nNGOẠI LỆ BẮT BUỘC (B503): loại câu thoại của ông Việt tại tòa soạn báo Sự Thật, trừ khi có ghi chú rõ là thu trực tiếp bị lỗi.\n`
@@ -402,7 +408,7 @@ Trả về JSON theo schema:
   ]
 }
 
-NỘI DUNG CỤM PHÂN ĐOẠN:
+${formatLearnedRules(learnedRules)}NỘI DUNG CỤM PHÂN ĐOẠN:
 """
 ${chunkText}
 """`;
@@ -500,14 +506,15 @@ async function extractOffTracksWithGemini(
   modelName: string,
   scriptText: string,
   fileName: string,
-  projectId: string
+  projectId: string,
+  learnedRules: string[]
 ): Promise<OffTrackItem[]> {
   const chunks = splitScriptIntoSceneChunks(scriptText, 4);
   const isB503 = isB503Project(fileName, scriptText);
   const allOffTracks: OffTrackItem[] = [];
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-    const offPrompt = buildOffPrompt(chunks[cIdx], fileName, cIdx, chunks.length, isB503);
+    const offPrompt = buildOffPrompt(chunks[cIdx], fileName, cIdx, chunks.length, isB503, learnedRules);
     const parsedOff = await callGeminiJson<ParsedOffTracksAIResponse>(apiKey, modelName, [{ text: offPrompt }]);
     const items = Array.isArray(parsedOff.offTracks) ? parsedOff.offTracks : [];
 
@@ -546,7 +553,8 @@ export async function analyzeScriptWithGemini(
   modelName: string,
   scriptText: string,
   fileName: string,
-  highMicThreshold: number
+  highMicThreshold: number,
+  learnedRules: string[] = []
 ): Promise<{ project: ScriptProject; offTracks: OffTrackItem[] }> {
   const truncatedText = scriptText.slice(0, 350000);
 
@@ -607,9 +615,117 @@ export async function analyzeScriptWithGemini(
   };
 
   // LƯỢT 2: chỉ lọc OFF
-  const offTracks = await extractOffTracksWithGemini(apiKey, modelName, scriptText, fileName, projectId);
+  const offTracks = await extractOffTracksWithGemini(apiKey, modelName, scriptText, fileName, projectId, learnedRules);
 
   return { project, offTracks };
+}
+
+/** Sửa 1 ghi chú OFF theo lời người dùng */
+export async function reviseOffTrackWithGemini(
+  apiKey: string,
+  modelName: string,
+  item: OffTrackItem,
+  sceneText: string,
+  instruction: string,
+  learnedRules: string[]
+): Promise<OffRevision> {
+  const current = {
+    character: item.character,
+    type: item.type,
+    lineOrDescription: item.lineOrDescription,
+    note: item.note,
+  };
+  const prompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ. Hãy sửa 1 ghi chú thu OFF đúng theo yêu cầu của người dùng.
+
+GHI CHÚ HIỆN TẠI:
+${JSON.stringify(current)}
+
+KỊCH BẢN PHÂN ĐOẠN ${item.sceneNumber}:
+"""
+${sceneText || '(không có)'}
+"""
+
+${formatLearnedRules(learnedRules)}YÊU CẦU SỬA: ${instruction}
+
+- Chỉ sửa những gì người dùng yêu cầu, giữ nguyên phần còn lại.
+- Lời thoại, tin nhắn, bình luận phải chép nguyên văn từ kịch bản, không tự bịa.
+- remove = true nếu người dùng muốn bỏ hẳn ghi chú này.
+- rule: 1 câu tiếng Việt, khái quát lỗi này thành quy tắc áp dụng cho các tập sau (không nhắc số phân đoạn). Nếu đây chỉ là lỗi riêng, không khái quát được, để "".
+
+Trả về JSON:
+{ "remove": false, "character": "", "type": "READING_TEXT | PHONE_CALL | OFF_SCREEN | MONOLOGUE_VO", "lineOrDescription": "", "note": "", "rule": "" }`;
+
+  const result = await callGeminiJson<Partial<OffRevision>>(apiKey, modelName, [{ text: prompt }]);
+  return {
+    remove: result.remove === true,
+    character: result.character || item.character,
+    type: result.type && VALID_OFF_TYPES.includes(result.type) ? result.type : item.type,
+    lineOrDescription: result.lineOrDescription || item.lineOrDescription,
+    note: result.note ?? item.note,
+    rule: result.rule || '',
+  };
+}
+
+/** Sửa ghi chú OFF của nhiều phân đoạn trong 1 lượt gọi */
+export async function reviseScenesWithGemini(
+  apiKey: string,
+  modelName: string,
+  scenes: Scene[],
+  items: OffTrackItem[],
+  instruction: string,
+  learnedRules: string[]
+): Promise<{ changes: BulkChange[]; rule: string }> {
+  const sceneBlocks = scenes
+    .map((s) => {
+      const current = items
+        .filter((i) => sceneKey(i.sceneNumber) === sceneKey(s.sceneNumber))
+        .map(({ id, character, type, lineOrDescription, note }) => ({ id, character, type, lineOrDescription, note }));
+      return `=== PĐ ${s.sceneNumber} ===
+KỊCH BẢN:
+${s.scriptText || '(không có)'}
+GHI CHÚ OFF HIỆN TẠI: ${JSON.stringify(current)}`;
+    })
+    .join('\n\n');
+
+  const prompt = `Bạn là Đạo diễn Âm thanh Tiền kỳ. Sửa ghi chú thu OFF của các phân đoạn dưới đây theo yêu cầu của người dùng. Được đối chiếu giữa các phân đoạn.
+
+${sceneBlocks}
+
+${formatLearnedRules(learnedRules)}YÊU CẦU SỬA: ${instruction}
+
+- Chỉ sửa những gì được yêu cầu.
+- Mỗi ghi chú hiện có trả về 1 mục, giữ đúng id, action là "update", "delete" hoặc "keep".
+- Nếu cần ghi chú mới cho phân đoạn chưa có: action "add", id "".
+- Lời thoại, tin nhắn, bình luận chép nguyên văn từ kịch bản, không tự bịa.
+- reason: lý do ngắn gọn.
+- rule: 1 câu quy tắc chung cho các tập sau (không nhắc số phân đoạn), hoặc "".
+
+Trả về JSON:
+{ "changes": [ { "action": "update", "id": "", "sceneNumber": "", "character": "", "type": "READING_TEXT | PHONE_CALL | OFF_SCREEN | MONOLOGUE_VO", "lineOrDescription": "", "note": "", "reason": "" } ], "rule": "" }`;
+
+  const result = await callGeminiJson<{ changes?: Array<Partial<BulkChange>>; rule?: string }>(apiKey, modelName, [
+    { text: prompt },
+  ]);
+
+  const changes: BulkChange[] = [];
+  for (const c of Array.isArray(result.changes) ? result.changes : []) {
+    const old = items.find((i) => i.id === c.id);
+    const scene = scenes.find((s) => sceneKey(s.sceneNumber) === sceneKey(cleanSceneNumber(c.sceneNumber, '')));
+    const action = c.action === 'add' ? 'add' : c.action === 'update' || c.action === 'delete' ? c.action : 'keep';
+    // Bỏ đề xuất trỏ tới ghi chú hoặc phân đoạn không tồn tại
+    if (action === 'add' ? !scene || !c.lineOrDescription : !old) continue;
+    changes.push({
+      action,
+      id: old && action !== 'add' ? old.id : '',
+      sceneNumber: action === 'add' ? scene!.sceneNumber : old!.sceneNumber,
+      character: c.character || old?.character || 'Không rõ',
+      type: c.type && VALID_OFF_TYPES.includes(c.type) ? c.type : (old?.type ?? 'OFF_SCREEN'),
+      lineOrDescription: c.lineOrDescription || old?.lineOrDescription || '',
+      note: c.note ?? old?.note ?? '',
+      reason: c.reason || '',
+    });
+  }
+  return { changes, rule: result.rule || '' };
 }
 
 interface ParsedScheduleAIResponse {
@@ -622,6 +738,7 @@ interface ParsedScheduleAIResponse {
     aiDailySummary: string;
     entries: Array<{
       sceneNumber: string;
+      episode?: string;
       timeSlot: string;
       location: string;
       cast: string[];
@@ -660,6 +777,7 @@ Hãy trích xuất chính xác:
 - Ngày quay (dateLabel), tiêu đề ngày (dayTitle).
 - Danh sách từng phân đoạn quay trong ngày theo đúng thứ tự trên ảnh lịch:
   - sceneNumber: CHỈ ghi số phân đoạn (VD: "1", "4.a", "tập4pd5.a"). TUYỆT ĐỐI KHÔNG ghi tên địa điểm/bối cảnh vào trường này.
+  - episode: Số tập (chỉ ghi số, không rõ thì "")
   - timeSlot: Khung giờ quay (nếu có)
   - location: Bối cảnh / địa điểm
   - cast: Danh sách diễn viên/nhân vật tham gia trong phân đoạn đó
@@ -685,7 +803,7 @@ Trả về JSON theo schema:
       "alertMessage": "Cảnh báo: Phân đoạn cần nhiều mic hoặc có mưa/nước...",
       "aiDailySummary": "Tóm tắt ngày quay...",
       "entries": [
-        { "sceneNumber": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
+        { "sceneNumber": "1", "episode": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
       ]
     }
   ]
@@ -717,6 +835,7 @@ Với MỖI NGÀY QUAY, hãy trích xuất:
 - maxMicsNeeded (số mic tối đa cần chuẩn bị cho phân đoạn đông nhất trong ngày)
 - alertMessage (cảnh báo nếu ngày đó đông diễn viên, cần >= ${highMicThreshold} mic, hoặc có cảnh mưa/nước/không mặc áo)
 - aiDailySummary (tóm tắt các phân đoạn quay trong ngày + lưu ý âm thanh chính)
+- Mỗi entry phải có "episode": số tập lấy đúng từ cột "Tập" của dòng đó (chỉ ghi số, vd "33"; không rõ thì ""). Một ô ghi nhiều phân đoạn (17+18) thì giữ nguyên.
 - entries: từng phân đoạn (sceneNumber - CHỈ ghi số/mã phân đoạn, KHÔNG ghi địa điểm; timeSlot; location; cast; castCount; estimatedMics; notes)
 
 KỊCH BẢN ĐỐI CHIẾU:
@@ -738,7 +857,7 @@ Trả về JSON theo schema:
       "alertMessage": "...",
       "aiDailySummary": "...",
       "entries": [
-        { "sceneNumber": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
+        { "sceneNumber": "1", "episode": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
       ]
     }
   ]
@@ -764,6 +883,7 @@ function mapScheduleDays(
       const estimatedMics = Number(e.estimatedMics) || Math.max(1, castCount);
       return {
         sceneNumber: cleanSceneNumber(e.sceneNumber, String(eIdx + 1)),
+        episode: String(e.episode ?? '').replace(/\.0$/, ''),
         timeSlot: e.timeSlot || '',
         location: e.location || '',
         cast,
