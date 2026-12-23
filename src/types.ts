@@ -71,6 +71,7 @@ export interface ScriptProject {
 
 export interface ScheduleSceneEntry {
   sceneNumber: string;
+  episode?: string;
   timeSlot: string;
   location: string;
   cast: string[];
@@ -113,7 +114,29 @@ export interface AppSettings {
   highMicThreshold: number;
 }
 
+export interface OffRevision {
+  remove: boolean;
+  character: string;
+  type: OffTrackType;
+  lineOrDescription: string;
+  note: string;
+  rule: string;
+}
+
+export interface BulkChange {
+  action: 'update' | 'delete' | 'add' | 'keep';
+  id: string;
+  sceneNumber: string;
+  character: string;
+  type: OffTrackType;
+  lineOrDescription: string;
+  note: string;
+  reason: string;
+}
+
 export interface AppDataState {
+  /** Quy tắc người dùng đã dạy AI */
+  learnedRules?: string[];
   projects: ScriptProject[];
   activeProjectId: string | null;
   schedules: ScheduleDay[];

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff, Loader2 } from 'lucide-react';
-import type { Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
+import type { BulkChange, OffRevision, Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
 import { attachFormat, readDocxFormat } from './services/scriptFormat';
-import { analyzeScriptWithGemini } from './services/geminiService';
+import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
 import { ScriptTab } from './components/ScriptTab';
 import { OffTrackTab } from './components/OffTrackTab';
@@ -126,7 +126,8 @@ export function App() {
             modelName,
             text,
             file.name,
-            highMicThreshold
+            highMicThreshold,
+            state.learnedRules ?? []
           );
           if (/\.docx$/i.test(file.name)) {
             try {
@@ -247,6 +248,105 @@ export function App() {
         p.id === projectId ? { ...p, scenes: p.scenes.map((s) => ({ ...s, scriptLines: byId.get(s.id) })) } : p
       ),
     }));
+  };
+
+  const handleReviseOffTrack = (item: OffTrackItem, sceneText: string, instruction: string) =>
+    reviseOffTrackWithGemini(
+      state.settings.geminiApiKey,
+      state.settings.modelName,
+      item,
+      sceneText,
+      instruction,
+      state.learnedRules ?? []
+    );
+
+  const handleApplyRevision = (id: string, revision: OffRevision, rule: string) => {
+    rememberUndo([id], [], rule);
+    setState((prev) => {
+      const { remove, character, type, lineOrDescription, note } = revision;
+      const fields = { character, type, lineOrDescription, note };
+      const rules = prev.learnedRules ?? [];
+      return {
+        ...prev,
+        learnedRules: rule && !rules.includes(rule) ? [...rules, rule].slice(-30) : rules,
+        offTracks: remove
+          ? prev.offTracks.filter((o) => o.id !== id)
+          : prev.offTracks.map((o) => (o.id === id ? { ...o, ...fields } : o)),
+      };
+    });
+  };
+
+  // Ghi nhớ trạng thái trước lần AI sửa gần nhất để hoàn tác
+  const [aiUndo, setAiUndo] = useState<{ before: OffTrackItem[]; addedIds: string[]; addedRule: string } | null>(null);
+
+  const rememberUndo = (ids: string[], addedIds: string[], rule: string) => {
+    setAiUndo({
+      before: state.offTracks.filter((o) => ids.includes(o.id)),
+      addedIds,
+      addedRule: rule && !(state.learnedRules ?? []).includes(rule) ? rule : '',
+    });
+  };
+
+  const handleUndoAi = () => {
+    if (!aiUndo) return;
+    setState((prev) => {
+      let offTracks = prev.offTracks.filter((o) => !aiUndo.addedIds.includes(o.id));
+      for (const old of aiUndo.before) {
+        offTracks = offTracks.some((o) => o.id === old.id)
+          ? offTracks.map((o) =>
+              o.id === old.id
+                ? { ...o, character: old.character, type: old.type, lineOrDescription: old.lineOrDescription, note: old.note }
+                : o
+            )
+          : [...offTracks, old];
+      }
+      return { ...prev, offTracks, learnedRules: (prev.learnedRules ?? []).filter((r) => r !== aiUndo.addedRule) };
+    });
+    setAiUndo(null);
+  };
+
+  const handleReviseScenes = (scenes: Scene[], items: OffTrackItem[], instruction: string) =>
+    reviseScenesWithGemini(
+      state.settings.geminiApiKey,
+      state.settings.modelName,
+      scenes,
+      items,
+      instruction,
+      state.learnedRules ?? []
+    );
+
+  const handleApplyBulk = (projectId: string, changes: BulkChange[], rule: string) => {
+    const now = Date.now();
+    rememberUndo(
+      changes.filter((c) => c.action === 'update' || c.action === 'delete').map((c) => c.id),
+      changes.flatMap((c, i) => (c.action === 'add' ? [`${projectId}_off_ai_${now}_${i}`] : [])),
+      rule
+    );
+    setState((prev) => {
+      let offTracks = prev.offTracks;
+      changes.forEach((change, index) => {
+        const { action, id, sceneNumber, character, type, lineOrDescription, note } = change;
+        const fields = { character, type, lineOrDescription, note };
+        if (action === 'delete') offTracks = offTracks.filter((o) => o.id !== id);
+        if (action === 'update') offTracks = offTracks.map((o) => (o.id === id ? { ...o, ...fields } : o));
+        if (action === 'add') {
+          offTracks = [
+            ...offTracks,
+            { ...fields, id: `${projectId}_off_ai_${now}_${index}`, projectId, sceneNumber, status: 'pending', createdAt: now },
+          ];
+        }
+      });
+      const rules = prev.learnedRules ?? [];
+      return {
+        ...prev,
+        offTracks,
+        learnedRules: rule && !rules.includes(rule) ? [...rules, rule].slice(-30) : rules,
+      };
+    });
+  };
+
+  const handleDeleteRule = (rule: string) => {
+    setState((prev) => ({ ...prev, learnedRules: (prev.learnedRules ?? []).filter((r) => r !== rule) }));
   };
 
   const handleAddPhoto = (id: string, photo: string) => {
@@ -389,6 +489,14 @@ export function App() {
             onUpdateScene={handleUpdateScene}
             onLoadFormat={handleLoadFormat}
             onAddPhoto={handleAddPhoto}
+            learnedRules={state.learnedRules ?? []}
+            onRevise={handleReviseOffTrack}
+            onApplyRevision={handleApplyRevision}
+            onDeleteRule={handleDeleteRule}
+            onReviseScenes={handleReviseScenes}
+            onApplyBulk={handleApplyBulk}
+            canUndoAi={aiUndo !== null}
+            onUndoAi={handleUndoAi}
             onRemovePhoto={handleRemovePhoto}
             onDeleteOffTrack={handleDeleteOffTrack}
           />
