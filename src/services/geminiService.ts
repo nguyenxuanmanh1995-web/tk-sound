@@ -348,6 +348,7 @@ ${b503Rule}
 LƯU Ý QUAN TRỌNG
 - Diễn viên có mặt trong phân đoạn và nói trực tiếp thì đã được thu tại hiện trường: KHÔNG ghi vào OFF.
 - Bình luận (comment/livestream) là giọng của người xem, cần người đọc: character ghi "Giọng đọc bình luận", KHÔNG ghi tên diễn viên đang livestream hay đang xem. Không chép thoại trực tiếp của diễn viên đó vào item bình luận.
+- Khi kịch bản ghi nhân vật có mặt "mở bình luận đọc" (vd Cẩm Linh xem iPad): CHỈ tạo item cho giọng của những người bình luận. KHÔNG tạo item cho nhân vật đang đọc, kể cả chữ khác trên màn hình gắn với tên nhân vật đó.
 - Giọng phát qua loa máy tính/điện thoại/TV của đoạn đã quay hoặc thu ở phân đoạn trước (vd PĐ 4 mở lại nội dung PĐ 3): KHÔNG tạo item, kể cả khi kịch bản ghi (OFF).
 
 C. GOM NHÓM VÀ CHÉP NGUYÊN VĂN
@@ -416,6 +417,20 @@ const OFF_TYPE_LABELS: Record<OffTrackType, string> = {
   MONOLOGUE_VO: 'Độc thoại',
   AMBIENCE_SFX: 'Tiếng nền',
 };
+
+/** Phân đoạn đã có bình luận thì bỏ chữ trên màn hình bị gán cho nhân vật đang xem */
+function dropViewerScreenText(items: OffTrackItem[]): OffTrackItem[] {
+  const isComment = (i: OffTrackItem) => i.character === 'Giọng đọc bình luận';
+  const commentScenes = new Set(items.filter(isComment).map((i) => sceneKey(i.sceneNumber)));
+  return items.filter(
+    (i) =>
+      isComment(i) ||
+      i.type !== 'READING_TEXT' ||
+      !commentScenes.has(sceneKey(i.sceneNumber)) ||
+      !/màn hình|ipad/i.test(i.note) ||
+      /tin nhắn|sms|chat|inbox|nhật ký|thư|viết tay/i.test(i.note)
+  );
+}
 
 /** Gộp mọi mục OFF của cùng 1 phân đoạn thành 1 thẻ */
 function mergeOffTracksByScene(items: OffTrackItem[]): OffTrackItem[] {
@@ -488,7 +503,7 @@ async function extractOffTracksWithGemini(
     }
   }
 
-  return mergeOffTracksByScene(allOffTracks);
+  return mergeOffTracksByScene(dropViewerScreenText(allOffTracks));
 }
 
 export async function analyzeScriptWithGemini(
