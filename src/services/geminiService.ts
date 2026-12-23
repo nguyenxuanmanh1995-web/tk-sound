@@ -728,6 +728,43 @@ Trả về JSON:
   return { changes, rule: result.rule || '' };
 }
 
+/** Trả lời câu hỏi bất kỳ về lịch quay đã nạp */
+export async function askScheduleWithGemini(
+  apiKey: string,
+  modelName: string,
+  schedules: ScheduleDay[],
+  question: string
+): Promise<string> {
+  // Tổng số được tính sẵn bằng code để AI không phải tự đếm
+  const data = schedules.map((d) => ({
+    ngay: d.dateLabel,
+    tieuDe: d.dayTitle,
+    soPhanDoan: d.entries.length,
+    soDienVien: d.totalCastCount || new Set(d.entries.flatMap((e) => e.cast)).size,
+    micToiDa: d.maxMicsNeeded,
+    phanDoan: d.entries.map((e) => ({
+      tap: e.episode || '?',
+      pd: e.sceneNumber,
+      gio: e.timeSlot,
+      boiCanh: e.location,
+      dienVien: e.cast,
+      mic: e.estimatedMics,
+      ghiChu: e.notes,
+    })),
+  }));
+
+  const prompt = `Bạn là thư ký âm thanh tiền kỳ. Trả lời câu hỏi CHỈ dựa trên dữ liệu lịch quay dưới đây.
+- Trả lời tiếng Việt, ngắn gọn, nêu rõ ngày, tập, phân đoạn. Không dùng ký hiệu markdown.
+- Nếu nhiều ngày cùng thỏa, liệt kê đủ.
+- Dữ liệu không có thì nói là lịch không ghi, không đoán.
+
+LỊCH QUAY (JSON): ${JSON.stringify(data)}
+
+CÂU HỎI: ${question}`;
+
+  return (await callGemini(apiKey, modelName, [{ text: prompt }], false)).trim();
+}
+
 interface ParsedScheduleAIResponse {
   days: Array<{
     dateLabel: string;
@@ -835,6 +872,7 @@ Với MỖI NGÀY QUAY, hãy trích xuất:
 - maxMicsNeeded (số mic tối đa cần chuẩn bị cho phân đoạn đông nhất trong ngày)
 - alertMessage (cảnh báo nếu ngày đó đông diễn viên, cần >= ${highMicThreshold} mic, hoặc có cảnh mưa/nước/không mặc áo)
 - aiDailySummary (tóm tắt các phân đoạn quay trong ngày + lưu ý âm thanh chính)
+- notes của entry: nếu lịch ghi hoặc kịch bản đối chiếu cho thấy cảnh MƯA, tạt/đổ nước, diễn viên không mặc áo thì ghi rõ đúng các chữ đó.
 - Mỗi entry phải có "episode": số tập lấy đúng từ cột "Tập" của dòng đó (chỉ ghi số, vd "33"; không rõ thì ""). Một ô ghi nhiều phân đoạn (17+18) thì giữ nguyên.
 - entries: từng phân đoạn (sceneNumber - CHỈ ghi số/mã phân đoạn, KHÔNG ghi địa điểm; timeSlot; location; cast; castCount; estimatedMics; notes)
 
