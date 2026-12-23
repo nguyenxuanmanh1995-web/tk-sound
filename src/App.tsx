@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff, Loader2 } from 'lucide-react';
-import type { AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
+import type { Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
+import { attachFormat, readDocxFormat } from './services/scriptFormat';
 import { analyzeScriptWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
 import { ScriptTab } from './components/ScriptTab';
@@ -127,6 +128,13 @@ export function App() {
             file.name,
             highMicThreshold
           );
+          if (/\.docx$/i.test(file.name)) {
+            try {
+              project.scenes = attachFormat(project.scenes, await readDocxFormat(file));
+            } catch {
+              // Không lấy được định dạng thì vẫn hiển thị theo bố cục đoán
+            }
+          }
 
           handleAddProject(project, offTracks);
           successCount++;
@@ -212,6 +220,48 @@ export function App() {
     setState((prev) => ({
       ...prev,
       offTracks: [item, ...prev.offTracks],
+    }));
+  };
+
+  const handleUpdateScene = (projectId: string, sceneId: string, patch: Partial<Scene>) => {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? { ...p, scenes: p.scenes.map((s) => (s.id === sceneId ? { ...s, ...patch } : s)) }
+          : p
+      ),
+    }));
+  };
+
+  const handleLoadFormat = async (projectId: string, file: File) => {
+    const lines = await readDocxFormat(file);
+    const project = state.projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const formatted = attachFormat(project.scenes, lines);
+    if (!formatted.some((s) => s.scriptLines?.length)) throw new Error('File không khớp');
+    const byId = new Map(formatted.map((s) => [s.id, s.scriptLines]));
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId ? { ...p, scenes: p.scenes.map((s) => ({ ...s, scriptLines: byId.get(s.id) })) } : p
+      ),
+    }));
+  };
+
+  const handleAddPhoto = (id: string, photo: string) => {
+    setState((prev) => ({
+      ...prev,
+      offTracks: prev.offTracks.map((o) => (o.id === id ? { ...o, photos: [...(o.photos ?? []), photo] } : o)),
+    }));
+  };
+
+  const handleRemovePhoto = (id: string, index: number) => {
+    setState((prev) => ({
+      ...prev,
+      offTracks: prev.offTracks.map((o) =>
+        o.id === id ? { ...o, photos: (o.photos ?? []).filter((_, i) => i !== index) } : o
+      ),
     }));
   };
 
@@ -336,6 +386,10 @@ export function App() {
             activeProjectId={state.activeProjectId}
             onAddOffTrack={handleAddOffTrack}
             onUpdateStatus={handleUpdateOffStatus}
+            onUpdateScene={handleUpdateScene}
+            onLoadFormat={handleLoadFormat}
+            onAddPhoto={handleAddPhoto}
+            onRemovePhoto={handleRemovePhoto}
             onDeleteOffTrack={handleDeleteOffTrack}
           />
         )}

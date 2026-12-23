@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Radio, Plus, Phone, BookOpen, UserX, MessageSquare, Volume2, Trash2 } from 'lucide-react';
-import type { OffTrackItem, OffTrackStatus, OffTrackType, ScriptProject } from '../types';
+import type { OffTrackItem, OffTrackStatus, OffTrackType, Scene, ScriptProject } from '../types';
+import { ScriptView } from './ScriptView';
+import { PhotoStrip } from './PhotoStrip';
 
 interface OffTrackTabProps {
   offTracks: OffTrackItem[];
@@ -9,6 +11,10 @@ interface OffTrackTabProps {
   onAddOffTrack: (item: OffTrackItem) => void;
   onUpdateStatus: (id: string, status: OffTrackStatus) => void;
   onDeleteOffTrack: (id: string) => void;
+  onUpdateScene: (projectId: string, sceneId: string, patch: Partial<Scene>) => void;
+  onLoadFormat: (projectId: string, file: File) => Promise<void>;
+  onAddPhoto: (id: string, photo: string) => void;
+  onRemovePhoto: (id: string, index: number) => void;
 }
 
 const TYPE_META: Record<OffTrackType, { label: string; color: string; icon: React.ReactNode }> = {
@@ -46,6 +52,10 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   onAddOffTrack,
   onUpdateStatus,
   onDeleteOffTrack,
+  onUpdateScene,
+  onLoadFormat,
+  onAddPhoto,
+  onRemovePhoto,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OffTrackStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | OffTrackType>('all');
@@ -313,11 +323,11 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
             const meta = TYPE_META[item.type] || TYPE_META.OFF_SCREEN;
             const epLabel = getProjectLabel(item.projectId);
             const isScriptOpen = openScriptId === item.id;
-            const sceneScript = projects
+            const scene = projects
               .find((p) => p.id === item.projectId)
               ?.scenes.find(
                 (s) => s.sceneNumber.toLowerCase() === item.sceneNumber.trim().toLowerCase()
-              )?.scriptText;
+              );
             return (
               <div
                 key={item.id}
@@ -370,12 +380,24 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
                 >
                   {isScriptOpen ? 'Đóng kịch bản' : `Xem kịch bản PĐ ${item.sceneNumber}`}
                 </button>
-                {isScriptOpen && (
-                  <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
-                    {sceneScript ||
-                      'Chưa có đoạn kịch bản cho mục này. Hãy xóa tập này rồi phân tích lại file kịch bản.'}
-                  </div>
-                )}
+                {isScriptOpen &&
+                  (scene?.scriptText ? (
+                    <ScriptView
+                      scene={scene}
+                      onChange={(patch) => onUpdateScene(item.projectId, scene.id, patch)}
+                      onLoadFormat={(file) => onLoadFormat(item.projectId, file)}
+                    />
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      Chưa có đoạn kịch bản cho mục này. Hãy phân tích lại file kịch bản của tập.
+                    </p>
+                  ))}
+
+                <PhotoStrip
+                  photos={item.photos ?? []}
+                  onAdd={(photo) => onAddPhoto(item.id, photo)}
+                  onRemove={(index) => onRemovePhoto(item.id, index)}
+                />
 
                 {/* One-tap Status Switcher */}
                 <div className="grid grid-cols-3 gap-1.5 pt-1">

@@ -16,8 +16,25 @@ export interface OffTrackItem {
   lineOrDescription: string;
   note: string;
   status: OffTrackStatus;
+  /** Ảnh chụp tại hiện trường (data URL) */
+  photos?: string[];
   isManual?: boolean;
   createdAt: number;
+}
+
+export interface ScriptRun {
+  t: string;
+  b?: boolean;
+  i?: boolean;
+  u?: boolean;
+}
+
+export interface ScriptLine {
+  key: string;
+  runs: ScriptRun[];
+  align?: 'left' | 'center' | 'right' | 'justify';
+  left?: number;
+  right?: number;
 }
 
 export interface Scene {
@@ -34,6 +51,10 @@ export interface Scene {
   hasHighMicCount: boolean;
   /** Nguyên văn đoạn kịch bản của phân đoạn */
   scriptText?: string;
+  /** Bản gốc, giữ lại khi đã sửa kịch bản */
+  originalScriptText?: string;
+  /** Định dạng lấy từ file Word */
+  scriptLines?: ScriptLine[];
 }
 
 export interface ScriptProject {
