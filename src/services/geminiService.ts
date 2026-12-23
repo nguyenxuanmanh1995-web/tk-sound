@@ -673,6 +673,8 @@ export async function analyzeExcelScheduleWithGemini(
 
   const prompt = `Bạn là trợ lý âm thanh tiền kỳ phim truyền hình. Hãy đọc file LỊCH QUAY DÀI NGÀY (từ Excel) dưới đây, tách thành từng ngày quay riêng biệt và đối chiếu với kịch bản (nếu có).
 
+NGÀY TRỐNG: ngày không có phân đoạn nào (chỉ có khung Sáng/Chiều/Tối, cột PĐ để trống) thì KHÔNG đưa vào "days". Không tự bịa phân đoạn.
+
 Với MỖI NGÀY QUAY, hãy trích xuất:
 - dateLabel, dayTitle
 - totalCastCount (tổng số diễn viên trong ngày)
@@ -707,7 +709,10 @@ Trả về JSON theo schema:
 }`;
 
   const parsed = await callGeminiJson<ParsedScheduleAIResponse>(apiKey, modelName, [{ text: prompt }]);
-  return mapScheduleDays(parsed, project?.id || 'general', 'excel', highMicThreshold);
+  // Loại ngày trống ngay trong code, không phụ thuộc vào AI
+  return mapScheduleDays(parsed, project?.id || 'general', 'excel', highMicThreshold).filter(
+    (day) => day.entries.length > 0
+  );
 }
 
 function mapScheduleDays(
