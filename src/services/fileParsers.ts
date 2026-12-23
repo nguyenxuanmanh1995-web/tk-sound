@@ -15,8 +15,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
 
   if (name.endsWith('.docx')) {
     const arrayBuffer = await file.arrayBuffer();
-    const text = await extractDocxFromXml(arrayBuffer);
-    return { text: normalizeWhitespace(text) };
+    const { text, warning } = await extractDocxFromXml(arrayBuffer);
+    return { text: normalizeWhitespace(text), warning };
   }
 
   if (name.endsWith('.doc')) {
@@ -24,8 +24,8 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
     // Check if it's actually a .docx zip renamed to .doc
     const header = new Uint8Array(arrayBuffer.slice(0, 4));
     if (header[0] === 0x50 && header[1] === 0x4b) {
-      const text = await extractDocxFromXml(arrayBuffer);
-      return { text: normalizeWhitespace(text) };
+      const { text, warning } = await extractDocxFromXml(arrayBuffer);
+      return { text: normalizeWhitespace(text), warning };
     }
 
     const extracted = extractTextFromLegacyDoc(arrayBuffer);
@@ -44,94 +44,92 @@ export async function extractScriptText(file: File): Promise<{ text: string; war
   throw new Error('Định dạng kịch bản chưa hỗ trợ. Vui lòng chọn file .doc, .docx hoặc .txt.');
 }
 
+// ---- Nhận diện phân đoạn ----
+// "NỘI"/"NGOẠI" phải đứng như một mục của tiêu đề (sau dấu . - – / , ( hoặc đầu dòng),
+// để lời thoại kiểu "Bà nội - ..." không bị tính là phân đoạn.
+const INT_EXT_REGEX =
+  /(?:^|[.\-–—/,():])\s*(?:nội|ngoại)(?:\s+(?:ngoại|nội))?(?=\s*(?:$|[.\-–—/,():])|\s+(?:ngày|đêm|sáng|trưa|chiều|tối|rạng))/i;
+const GROUP_HEADING_REGEX = /(?:^|\s|\))(?:cụm\s*cảnh|montage)(?=$|[\s.:\-–])/i;
+const SUB_NUMBER_REGEX = /^\d{1,3}\.(?:\d+|[a-z](?![a-zà-ỹ]))/i; // 1.1, 4.a: mục con, không tính riêng
+
+function looksLikeHeading(text: string): boolean {
+  return text.length <= 160 && (INT_EXT_REGEX.test(text) || GROUP_HEADING_REGEX.test(text));
+}
+
 /**
- * Reads word/document.xml directly via JSZip + native DOMParser so we preserve
- * paragraph order and Word auto-numbering levels (w:ilvl) without mammoth resetting <ol> counters.
+ * Đọc trực tiếp word/document.xml. Nếu kịch bản dùng đánh số tự động của Word,
+ * danh sách đó là nguồn đếm chuẩn: mỗi mục cấp 1 là một phân đoạn, mục cấp dưới
+ * (a, b, c...) thuộc về phân đoạn cha.
  */
-async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<string> {
+async function extractDocxFromXml(arrayBuffer: ArrayBuffer): Promise<{ text: string; warning?: string }> {
   const zip = await JSZip.loadAsync(arrayBuffer);
   const documentXmlFile = zip.file('word/document.xml');
   if (!documentXmlFile) {
     throw new Error('Không tìm thấy word/document.xml trong file .docx.');
   }
 
-  const xmlText = await documentXmlFile.async('string');
   const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
+  const xmlDoc = parser.parseFromString(await documentXmlFile.async('string'), 'text/xml');
+  const attr = (el: Element | undefined, tag: string) =>
+    el?.getElementsByTagName(tag)[0]?.getAttribute('w:val') ?? undefined;
 
-  const paragraphs = Array.from(xmlDoc.getElementsByTagName('w:p'));
-  const lines: string[] = [];
-  let sceneCounter = 0;
-
-  const hasBracketTagRegex = /^\[\s*p[dđ]\s*[^\]]+\]/i;
-  const alreadyNumberedRegex =
-    /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
-  const subSceneLetterRegex = /^[a-z]\.\s+/i;
-  const intExtRegex = /(?:^|[\s\-–\/])(n[oộ]i|ngo[aạ]i)(?=$|[\s\-–\/])/i;
-  const timeOfDayRegex =
-    /(?:^|[\s\-–\/])(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)(?=$|[\s\-–\/])/i;
-  const specialSceneRegex =
-    /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
-  const ignoreLineRegex =
-    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
-
-  for (const p of paragraphs) {
-    const rawText = getWordParagraphText(p);
-    if (!rawText) continue;
-
-    if (
-      rawText.length > 140 ||
-      hasBracketTagRegex.test(rawText) ||
-      ignoreLineRegex.test(rawText) ||
-      subSceneLetterRegex.test(rawText) ||
-      /[\?\!]$/.test(rawText) ||
-      /^(cận\s*cảnh|cảnh\s*tiếp|một\s*chút|trong\s*phòng)/i.test(rawText)
-    ) {
-      lines.push(rawText);
-      continue;
+  // Một số kịch bản gắn đánh số vào Style thay vì vào từng dòng.
+  const styleNumbering = new Map<string, { numId?: string; level: string }>();
+  const stylesXml = await zip.file('word/styles.xml')?.async('string');
+  if (stylesXml) {
+    const styles = parser.parseFromString(stylesXml, 'text/xml');
+    for (const style of Array.from(styles.getElementsByTagName('w:style'))) {
+      const numPr = style.getElementsByTagName('w:numPr')[0];
+      const id = style.getAttribute('w:styleId');
+      if (id && numPr) styleNumbering.set(id, { numId: attr(numPr, 'w:numId'), level: attr(numPr, 'w:ilvl') ?? '0' });
     }
-
-    const pPr = p.getElementsByTagName('w:pPr')[0];
-    const numPr = pPr?.getElementsByTagName('w:numPr')[0];
-    const ilvlVal = numPr?.getElementsByTagName('w:ilvl')[0]?.getAttribute('w:val');
-
-    // Skip sub-scene list items (e.g., level 1: a., b., c.)
-    if (ilvlVal !== undefined && ilvlVal !== null && ilvlVal !== '0') {
-      lines.push(rawText);
-      continue;
-    }
-
-    const isIntExtHeading =
-      intExtRegex.test(rawText) && (timeOfDayRegex.test(rawText) || /[\-\–\/]/.test(rawText));
-    const isSpecialHeading = specialSceneRegex.test(rawText);
-    const isNumberedWithTime =
-      /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(rawText) && timeOfDayRegex.test(rawText);
-    const isCumCanhHeading = /^(\d{1,3}\s*[\.\-\:\/]\s*)?c[uụ]m\s*c[aả]nh\b/i.test(rawText);
-
-    // MONTAGE is a standalone numbered scene heading without an INT/EXT or time marker.
-    const isMontageHeading = /^montage\b/i.test(rawText);
-    if (isIntExtHeading || isSpecialHeading || isNumberedWithTime || isCumCanhHeading || isMontageHeading) {
-      const numMatch = rawText.match(alreadyNumberedRegex);
-      if (numMatch) {
-        const existingNum = numMatch[2] || numMatch[3];
-        if (existingNum) {
-          const parsedInt = parseInt(existingNum, 10);
-          if (!Number.isNaN(parsedInt)) {
-            sceneCounter = parsedInt;
-          }
-          lines.push(`[PĐ ${existingNum}] ${rawText}`);
-          continue;
-        }
-      }
-      sceneCounter += 1;
-      lines.push(`[PĐ ${sceneCounter}] ${rawText}`);
-      continue;
-    }
-
-    lines.push(rawText);
   }
 
-  return lines.join('\n');
+  const paragraphs = Array.from(xmlDoc.getElementsByTagName('w:p'))
+    .map((p) => {
+      const pPr = p.getElementsByTagName('w:pPr')[0];
+      const numPr = pPr?.getElementsByTagName('w:numPr')[0];
+      const fromStyle = styleNumbering.get(attr(pPr, 'w:pStyle') ?? '');
+      const numId = attr(numPr, 'w:numId') ?? fromStyle?.numId;
+      const level = attr(numPr, 'w:ilvl') ?? fromStyle?.level ?? '0';
+      return { text: getWordParagraphText(p), numId: numId === '0' ? undefined : numId, level };
+    })
+    .filter((p) => p.text);
+
+  // Danh sách nào có từ một nửa số mục cấp 1 là tiêu đề cảnh thì đó là danh sách phân đoạn.
+  const stats = new Map<string, { total: number; headings: number }>();
+  for (const p of paragraphs) {
+    if (!p.numId || p.level !== '0') continue;
+    const s = stats.get(p.numId) ?? { total: 0, headings: 0 };
+    s.total += 1;
+    if (looksLikeHeading(p.text)) s.headings += 1;
+    stats.set(p.numId, s);
+  }
+  const sceneLists = new Set(
+    [...stats].filter(([, s]) => s.headings >= 2 && s.headings * 2 >= s.total).map(([id]) => id)
+  );
+
+  if (sceneLists.size === 0) {
+    return { text: autoNumberScenes(paragraphs.map((p) => p.text).join('\n')) };
+  }
+
+  let sceneCounter = 0;
+  const uncounted: string[] = [];
+  const lines = paragraphs.map((p) => {
+    if (p.numId && p.level === '0' && sceneLists.has(p.numId)) {
+      sceneCounter += 1;
+      return `[PĐ ${sceneCounter}] ${p.text}`;
+    }
+    if (!p.numId && looksLikeHeading(p.text) && /^\d/.test(p.text)) uncounted.push(p.text);
+    return p.text;
+  });
+
+  return {
+    text: lines.join('\n'),
+    warning: uncounted.length
+      ? `Đếm được ${sceneCounter} phân đoạn. Các dòng sau giống tiêu đề cảnh nhưng được gộp vào phân đoạn đứng trước, bạn hãy kiểm tra: ${uncounted.join(' | ')}`
+      : undefined,
+  };
 }
 
 function getWordParagraphText(p: Element): string {
@@ -157,67 +155,26 @@ function getWordParagraphText(p: Element): string {
   };
 
   walk(p);
-  return parts.join('').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  return parts.join('').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
- * Automatically prepends [PĐ 1], [PĐ 2]... to scene heading lines (used for plain .txt / legacy .doc).
+ * Dùng khi không có đánh số tự động của Word (.txt, .doc cũ, số gõ tay).
  */
 function autoNumberScenes(text: string): string {
-  const lines = text.split('\n');
   let sceneCounter = 0;
+  const numbered = /^(?:(?:pđ|phân\s*đoạn|cảnh)\s*[:\-]?\s*)?(\d{1,3}[a-z]?)\s*(?:[.\-:/)]|$|\s)/i;
 
-  const hasBracketTagRegex = /^\[\s*p[dđ]\s*[^\]]+\]/i;
-  const alreadyNumberedRegex =
-    /^((?:p[dđ]|ph[aâ]n\s*đo[aạ]n|c[aả]nh|t[aậ]p\s*\d+\s*p[dđ])\s*[:\-]?\s*(\d+(?:\.\w+|\w)?)|(\d{1,3}(?:\.\d+)?[a-z]?)\s*[\.\-\:\/])/i;
-  const subSceneLetterRegex = /^[a-z]\.\s+/i;
-  const intExtRegex = /(?:^|[\s\-–\/])(n[oộ]i|ngo[aạ]i)(?=$|[\s\-–\/])/i;
-  const timeOfDayRegex =
-    /(?:^|[\s\-–\/])(ng[aà]y|đ[eê]m|s[aá]ng|chi[eề]u|t[oố]i|r[aạ]ng\s*s[aá]ng|ng[aà]y\s*m[oớ]i|s[aá]ng\s*s[oớ]m)(?=$|[\s\-–\/])/i;
-  const specialSceneRegex =
-    /^\s*(?:\d{1,3}[a-z]?\s*[\.\-\:\/]\s*)?\((?:h[oồ]i\s*t[uư][oở]ng|clip[\s\-]?\d*|clip\s*ph[aá]t\s*l[aạ]i|đ[iị][eệ]n\s*tho[aạ]i\s*2\s*chi[eề]u)\)/i;
-  const ignoreLineRegex =
-    /^(h[eế]t\s*t[aậ]p|h[eế]t\s*phim|t[aậ]p\s*\d+|cutto|cut\s*to|ghi\s*ch[uú]|ch[eè]n\s*h[oồ]i\s*t[uư][oở]ng|h[eế]t\s*ch[eè]n|flashback|h[eế]t\s*flashback|c[aả]nh\s*d[uự]ng|n[oố]i\s*l[aạ]i\s*hi[eệ]n\s*t[aạ]i|h[oồ]i\s*[uứ]c)/i;
-
-  const result = lines.map((line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return line;
-    if (trimmed.length > 140) return line;
-    if (hasBracketTagRegex.test(trimmed)) return line;
-    if (ignoreLineRegex.test(trimmed)) return line;
-    if (subSceneLetterRegex.test(trimmed)) return line;
-    if (/[\?\!]$/.test(trimmed)) return line;
-
-    const isIntExtHeading =
-      intExtRegex.test(trimmed) && (timeOfDayRegex.test(trimmed) || /[\-\–\/]/.test(trimmed));
-    const isSpecialHeading = specialSceneRegex.test(trimmed);
-    const isNumberedWithTime =
-      /^\d{1,3}(?:\.\d+)?[a-z]?\s*[\.\-\:\/]/i.test(trimmed) && timeOfDayRegex.test(trimmed);
-    const isCumCanhHeading = /^(\d{1,3}\s*[\.\-\:\/]\s*)?c[uụ]m\s*c[aả]nh\b/i.test(trimmed);
-
-    // MONTAGE is a standalone numbered scene heading without an INT/EXT or time marker.
-    const isMontageHeading = /^montage\b/i.test(trimmed);
-    if (isIntExtHeading || isSpecialHeading || isNumberedWithTime || isCumCanhHeading || isMontageHeading) {
-      const numMatch = trimmed.match(alreadyNumberedRegex);
-      if (numMatch) {
-        const existingNum = numMatch[2] || numMatch[3];
-        if (existingNum) {
-          const parsedInt = parseInt(existingNum, 10);
-          if (!Number.isNaN(parsedInt)) {
-            sceneCounter = parsedInt;
-          }
-          return `[PĐ ${existingNum}] ${trimmed}`;
-        }
-        return line;
-      }
-      sceneCounter += 1;
-      return `[PĐ ${sceneCounter}] ${trimmed}`;
-    }
-
-    return line;
-  });
-
-  return result.join('\n');
+  return text
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!looksLikeHeading(trimmed) || SUB_NUMBER_REGEX.test(trimmed)) return line;
+      const number = trimmed.match(numbered)?.[1];
+      sceneCounter = number ? parseInt(number, 10) : sceneCounter + 1;
+      return `[PĐ ${number ?? sceneCounter}] ${trimmed}`;
+    })
+    .join('\n');
 }
 
 function extractTextFromLegacyDoc(buffer: ArrayBuffer): string {
