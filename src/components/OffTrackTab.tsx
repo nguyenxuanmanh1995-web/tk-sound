@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Radio, Plus, Phone, BookOpen, UserX, MessageSquare, Volume2, Trash2 } from 'lucide-react';
-import type { OffTrackItem, OffTrackStatus, OffTrackType, Scene, ScriptProject } from '../types';
+import type { BulkChange, OffRevision, OffTrackItem, OffTrackStatus, OffTrackType, Scene, ScriptProject } from '../types';
 import { ScriptView } from './ScriptView';
 import { PhotoStrip } from './PhotoStrip';
+import { AiFix } from './AiFix';
+import { BulkFix } from './BulkFix';
 
 interface OffTrackTabProps {
   offTracks: OffTrackItem[];
@@ -15,6 +17,14 @@ interface OffTrackTabProps {
   onLoadFormat: (projectId: string, file: File) => Promise<void>;
   onAddPhoto: (id: string, photo: string) => void;
   onRemovePhoto: (id: string, index: number) => void;
+  learnedRules: string[];
+  onRevise: (item: OffTrackItem, sceneText: string, instruction: string) => Promise<OffRevision>;
+  onApplyRevision: (id: string, revision: OffRevision, rule: string) => void;
+  onDeleteRule: (rule: string) => void;
+  onReviseScenes: (scenes: Scene[], items: OffTrackItem[], instruction: string) => Promise<{ changes: BulkChange[]; rule: string }>;
+  onApplyBulk: (projectId: string, changes: BulkChange[], rule: string) => void;
+  canUndoAi: boolean;
+  onUndoAi: () => void;
 }
 
 const TYPE_META: Record<OffTrackType, { label: string; color: string; icon: React.ReactNode }> = {
@@ -56,6 +66,14 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   onLoadFormat,
   onAddPhoto,
   onRemovePhoto,
+  learnedRules,
+  onRevise,
+  onApplyRevision,
+  onDeleteRule,
+  onReviseScenes,
+  onApplyBulk,
+  canUndoAi,
+  onUndoAi,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OffTrackStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | OffTrackType>('all');
@@ -120,6 +138,37 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
+      {canUndoAi && (
+        <button onClick={onUndoAi} className="w-full rounded-lg py-2 text-xs font-semibold border border-amber-500 text-amber-300">
+          Hoàn tác lần AI sửa vừa rồi
+        </button>
+      )}
+      <BulkFix
+        projects={projects}
+        offTracks={offTracks}
+        defaultProjectId={activeProjectId}
+        labelOf={(id) => String(getProjectLabel(id))}
+        onRevise={onReviseScenes}
+        onApply={onApplyBulk}
+      />
+      {learnedRules.length > 0 && (
+        <details className="rounded-xl border border-slate-700 p-3 text-xs text-slate-200">
+          <summary>Quy tắc đã dạy AI ({learnedRules.length})</summary>
+          {learnedRules.map((rule) => (
+            <div key={rule} className="flex items-start gap-2 mt-2">
+              <p className="flex-1">{rule}</p>
+              <button
+                onClick={() => {
+                  if (window.confirm('Xóa quy tắc này?')) onDeleteRule(rule);
+                }}
+                className="text-rose-300"
+              >
+                Xóa
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
       {/* Header Summary */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -392,6 +441,11 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
                       Chưa có đoạn kịch bản cho mục này. Hãy phân tích lại file kịch bản của tập.
                     </p>
                   ))}
+
+                <AiFix
+                  onRevise={(instruction) => onRevise(item, scene?.scriptText ?? '', instruction)}
+                  onApply={(revision, rule) => onApplyRevision(item.id, revision, rule)}
+                />
 
                 <PhotoStrip
                   photos={item.photos ?? []}

@@ -18,6 +18,8 @@ import {
   analyzeScheduleImageWithGemini,
 } from '../services/geminiService';
 
+import { ScheduleSearch } from './ScheduleSearch';
+
 interface ScheduleTabProps {
   schedules: ScheduleDay[];
   activeProject: ScriptProject | null;
@@ -226,6 +228,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       )}
 
       {/* Active Schedule Day Details */}
+      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={setSelectedDayId} />}
+
       {activeDay ? (
         <div className="space-y-3">
           {/* High Mic Alert Banner */}
