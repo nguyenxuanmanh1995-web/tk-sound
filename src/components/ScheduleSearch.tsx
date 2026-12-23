@@ -4,6 +4,7 @@ import type { ScheduleDay, ScheduleSceneEntry } from '../types';
 interface ScheduleSearchProps {
   schedules: ScheduleDay[];
   onSelectDay: (dayId: string) => void;
+  onAsk: (question: string) => Promise<string>;
 }
 
 const plain = (s: string) =>
@@ -46,8 +47,22 @@ const dateValue = (label: string) => {
   return m ? Number(m[3] ?? 0) * 10000 + Number(m[2]) * 100 + Number(m[1]) : 0;
 };
 
-export const ScheduleSearch: React.FC<ScheduleSearchProps> = ({ schedules, onSelectDay }) => {
+export const ScheduleSearch: React.FC<ScheduleSearchProps> = ({ schedules, onSelectDay, onAsk }) => {
   const [query, setQuery] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const ask = async () => {
+    setBusy(true);
+    setAnswer('');
+    try {
+      setAnswer(await onAsk(query.trim()));
+    } catch (e) {
+      setAnswer(e instanceof Error ? e.message : 'Không hỏi được AI, hãy thử lại.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const { episode, scenes } = parseQuery(query);
   const days = [...schedules].sort((a, b) => dateValue(a.dateLabel) - dateValue(b.dateLabel));
 
@@ -64,13 +79,21 @@ export const ScheduleSearch: React.FC<ScheduleSearchProps> = ({ schedules, onSel
     <div className="rounded-xl border border-slate-700 p-3 space-y-2">
       <input
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Tìm: tập 1 pd 20 quay ngày nào?"
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setAnswer('');
+        }}
+        placeholder="Hỏi về lịch quay..."
         className="w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-sm text-slate-100"
       />
-      {query.trim() !== '' && scenes.length === 0 && (
-        <p className="text-xs text-slate-400">Hãy gõ số phân đoạn, vd: tập 1 pd 20</p>
-      )}
+      <button
+        onClick={ask}
+        disabled={busy || !query.trim()}
+        className="w-full rounded-lg py-2 text-xs font-semibold bg-amber-500 text-slate-950 disabled:opacity-50"
+      >
+        {busy ? 'AI đang đọc lịch...' : 'Hỏi AI'}
+      </button>
+      {answer && <p className="text-sm text-slate-100 whitespace-pre-line">{answer}</p>}
       {results.map(({ scene, hits }) => (
         <div key={scene} className="space-y-1">
           <p className="text-xs font-semibold text-amber-300">

@@ -19,6 +19,8 @@ import {
 } from '../services/geminiService';
 
 import { ScheduleSearch } from './ScheduleSearch';
+import { askScheduleWithGemini } from '../services/geminiService';
+import { dayRisks } from '../services/scheduleInfo';
 
 interface ScheduleTabProps {
   schedules: ScheduleDay[];
@@ -220,7 +222,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 }`}
               >
                 {day.highMicAlert && <span className="w-2 h-2 rounded-full bg-rose-500" />}
-                <span>{day.dateLabel || day.dayTitle}</span>
+                <span className="text-left">
+                  {day.dateLabel || day.dayTitle}
+                  <span className="block text-[10px] opacity-80">
+                    {[`${day.maxMicsNeeded} mic`, ...dayRisks(day, activeProject).map((r) => r.label.split(' ')[0])].join(' · ')}
+                  </span>
+                </span>
               </button>
             );
           })}
@@ -228,10 +235,24 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       )}
 
       {/* Active Schedule Day Details */}
-      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={setSelectedDayId} />}
+      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={setSelectedDayId}
+          onAsk={(question) => askScheduleWithGemini(settings.geminiApiKey, settings.modelName, schedules, question)} />}
 
       {activeDay ? (
         <div className="space-y-3">
+          {/* Đọc lướt: số mic và rủi ro ngay đầu ngày */}
+          <div className="rounded-2xl border-2 border-amber-500 bg-amber-500/10 p-3.5 space-y-1">
+            <p className="text-base font-bold text-amber-300">Tối đa {activeDay.maxMicsNeeded} micro cài áo</p>
+            {dayRisks(activeDay, activeProject).map((risk) => (
+              <p key={risk.label} className="text-sm font-semibold text-rose-300">
+                {risk.label}: PĐ {risk.scenes.join(', ')}
+              </p>
+            ))}
+            {dayRisks(activeDay, activeProject).length === 0 && (
+              <p className="text-xs text-slate-300">Lịch không ghi cảnh mưa, nước hay không mặc áo.</p>
+            )}
+          </div>
+
           {/* High Mic Alert Banner */}
           {activeDay.highMicAlert && (
             <div className="rounded-2xl bg-rose-950/60 border border-rose-600/80 p-3.5 flex items-start gap-3">
