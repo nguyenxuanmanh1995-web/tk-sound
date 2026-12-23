@@ -82,6 +82,31 @@ function safeParseJson<T>(raw: string): T {
   return value as T;
 }
 
+/** Đổi lỗi tiếng Anh của Gemini sang tiếng Việt dễ hiểu */
+function toVietnameseError(message: string, status: number, model: string): string {
+  if (/per\s*day/i.test(message)) {
+    const wait = message.match(/retry in\s+(?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i);
+    const seconds = wait
+      ? Number(wait[1] || 0) * 3600 + Number(wait[2] || 0) * 60 + Number(wait[3] || 0)
+      : 0;
+    const when = seconds
+      ? ` Dùng lại được lúc khoảng ${new Date(Date.now() + seconds * 1000).toLocaleTimeString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}.`
+      : ' Hãy thử lại sau.';
+    return `Đã hết lượt miễn phí trong ngày của model ${model}.${when}`;
+  }
+  if (status === 429) return 'Bạn đang gọi AI quá nhanh hoặc đã hết hạn mức. Đợi vài phút rồi thử lại.';
+  if (status === 503 || /high demand|overloaded/i.test(message)) {
+    return 'Máy chủ AI đang quá tải. Đợi vài phút rồi thử lại.';
+  }
+  if (/api key not valid|api_key_invalid|permission denied/i.test(message)) {
+    return 'API key không đúng hoặc không có quyền. Vào Cài đặt kiểm tra lại key.';
+  }
+  return `AI báo lỗi (${status}): ${message.slice(0, 200)}`;
+}
+
 async function callGemini(
   apiKey: string,
   modelName: string,
@@ -136,13 +161,14 @@ async function callGemini(
 
     if (
       attempt < 4 &&
+      !/per\s*day/i.test(errMsg) && // hết lượt trong ngày thì thử lại vô ích
       (res.status === 503 || res.status === 429 || /high demand|overloaded|try again later/i.test(errMsg))
     ) {
       await sleep(8000 * (attempt + 1));
       return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
     }
 
-    throw new Error(errMsg);
+    throw new Error(toVietnameseError(errMsg, res.status, targetModel));
   }
 
   const candidate = data.candidates?.[0];
@@ -351,6 +377,12 @@ LƯU Ý QUAN TRỌNG
 - Khi kịch bản ghi nhân vật có mặt "mở bình luận đọc" (vd Cẩm Linh xem iPad): CHỈ tạo item cho giọng của những người bình luận. KHÔNG tạo item cho nhân vật đang đọc, kể cả chữ khác trên màn hình gắn với tên nhân vật đó.
 - Giọng phát qua loa máy tính/điện thoại/TV của đoạn đã quay hoặc thu ở phân đoạn trước (vd PĐ 4 mở lại nội dung PĐ 3): KHÔNG tạo item, kể cả khi kịch bản ghi (OFF).
 
+TIN NHẮN VÀ ĐIỆN THOẠI
+- Tin nhắn: mỗi tin 1 dòng riêng (xuống dòng bằng \\n), ghi rõ ai gửi cho ai, vd: Khánh Vy → mèo đen: "nội dung nguyên văn". character là người gửi.
+- Nếu trong phân đoạn (thường ở "Ghi chú" cuối đoạn) có nói một nick hay số lạ là ai, ghi vào note, vd: "mèo đen là <tên thật>".
+- Điện thoại 1 chiều: lời của người cầm máy đang có mặt trên set đã thu tại chỗ, KHÔNG tạo item. Chỉ tạo PHONE_CALL khi kịch bản ghi lời của đầu dây bên kia, và chỉ chép lời đầu dây bên kia.
+- Đoạn bị bỏ qua thì không tạo item. Không bao giờ tạo item chỉ để ghi chú là "bỏ qua".
+
 C. GOM NHÓM VÀ CHÉP NGUYÊN VĂN
 - Gom các dòng cùng 1 nhóm (nhiều bình luận, chuỗi tin nhắn) trong cùng 1 [PĐ X] thành 1 item. Loại OFF khác nhau thì để item riêng, ứng dụng sẽ tự gộp khi hiển thị.
 - lineOrDescription: chép NGUYÊN VĂN từng chữ, từng dòng, giữ nguyên dấu. Không tóm tắt, không lược bỏ, không sửa lỗi.
@@ -454,9 +486,9 @@ function mergeOffTracksByScene(items: OffTrackItem[]): OffTrackItem[] {
           const label = [sameCharacter ? '' : i.character, sameType ? '' : `(${OFF_TYPE_LABELS[i.type]})`]
             .filter(Boolean)
             .join(' ');
-          return `• ${label ? `${label}: ` : ''}${i.lineOrDescription}`;
+          return label ? `▸ ${label}\n${i.lineOrDescription}` : i.lineOrDescription;
         })
-        .join('\n'),
+        .join('\n\n'),
       note: unique(group.map((i) => i.note)).join('; '),
     };
   });
@@ -481,6 +513,9 @@ async function extractOffTracksWithGemini(
 
     const mapped: OffTrackItem[] = items
       .filter((o) => o && o.type !== 'AMBIENCE_SFX')
+      // Bỏ mục rác: AI ghi "bỏ qua", hoặc chỉ chép tiêu đề kiểu "[PĐ 1] (hồi tưởng)"
+      .filter((o) => !/bỏ qua|không cần thu/i.test(o.note || ''))
+      .filter((o) => !/^\s*\[\s*p[dđ][^\]]*\]\s*(\([^)]*\))?\s*$/i.test(o.lineOrDescription || ''))
       // Bỏ giọng phát lại qua loa (đã thu ở phân đoạn gốc)
       .filter((o) => !(o.type === 'OFF_SCREEN' && PLAYBACK_NOTE.test(o.note || '')))
       .map((o, idx) => ({
@@ -555,6 +590,7 @@ export async function analyzeScriptWithGemini(
       micNotes: ai?.micNotes || 'Chưa có dữ liệu mic đáng tin cậy — cần kiểm tra thoại và số diễn viên.',
       soundWarnings: Array.isArray(ai?.soundWarnings) ? ai.soundWarnings : [],
       hasHighMicCount: mics >= highMicThreshold,
+      scriptText: block.body,
     };
   });
 

@@ -51,6 +51,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   const [typeFilter, setTypeFilter] = useState<'all' | OffTrackType>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
+  const [openScriptId, setOpenScriptId] = useState<string | null>(null);
 
   const [sceneNumber, setSceneNumber] = useState('');
   const [character, setCharacter] = useState('');
@@ -311,6 +312,12 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
           {filtered.map((item) => {
             const meta = TYPE_META[item.type] || TYPE_META.OFF_SCREEN;
             const epLabel = getProjectLabel(item.projectId);
+            const isScriptOpen = openScriptId === item.id;
+            const sceneScript = projects
+              .find((p) => p.id === item.projectId)
+              ?.scenes.find(
+                (s) => s.sceneNumber.toLowerCase() === item.sceneNumber.trim().toLowerCase()
+              )?.scriptText;
             return (
               <div
                 key={item.id}
@@ -344,15 +351,31 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
                   </button>
                 </div>
 
-                <div>
+                <div
+                  className="cursor-pointer"
+                  onClick={() => setOpenScriptId(isScriptOpen ? null : item.id)}
+                >
                   <p className="text-xs font-semibold text-slate-200">{item.character}</p>
-                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed whitespace-pre-line">
                     {item.lineOrDescription}
                   </p>
                   {item.note && (
                     <p className="text-[11px] text-amber-300/90 mt-1 italic">Lưu ý: {item.note}</p>
                   )}
                 </div>
+
+                <button
+                  onClick={() => setOpenScriptId(isScriptOpen ? null : item.id)}
+                  className="w-full rounded-lg py-2 text-xs font-medium border border-slate-700 bg-slate-800 text-slate-200"
+                >
+                  {isScriptOpen ? 'Đóng kịch bản' : `Xem kịch bản PĐ ${item.sceneNumber}`}
+                </button>
+                {isScriptOpen && (
+                  <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                    {sceneScript ||
+                      'Chưa có đoạn kịch bản cho mục này. Hãy xóa tập này rồi phân tích lại file kịch bản.'}
+                  </div>
+                )}
 
                 {/* One-tap Status Switcher */}
                 <div className="grid grid-cols-3 gap-1.5 pt-1">

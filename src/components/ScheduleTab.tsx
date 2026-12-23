@@ -25,6 +25,7 @@ interface ScheduleTabProps {
   settings: AppSettings;
   onAddSchedules: (days: ScheduleDay[]) => void;
   onDeleteSchedule: (id: string) => void;
+  onClearSchedules: () => void;
   onQuickNoteTake: (sceneNumber: string) => void;
   onOpenSettings: () => void;
 }
@@ -36,6 +37,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   settings,
   onAddSchedules,
   onDeleteSchedule,
+  onClearSchedules,
   onQuickNoteTake,
   onOpenSettings,
 }) => {
@@ -180,6 +182,25 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Xóa toàn bộ lịch quay */}
+      {schedules.length > 0 && (
+        <div className="flex justify-end">
+          <button
+            onClick={() => {
+              if (window.confirm(`Xóa toàn bộ ${schedules.length} ngày quay? Không thể hoàn tác.`)) {
+                onClearSchedules();
+                setSelectedDayId(null);
+              }
+            }}
+            disabled={loading}
+            className="rounded-xl border border-rose-800 bg-rose-950/50 text-rose-300 hover:bg-rose-900/60 px-3 py-2 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+          >
+            <Trash2 className="w-4 h-4" />
+            Xóa toàn bộ lịch quay
+          </button>
+        </div>
+      )}
 
       {/* Day selector pills */}
       {schedules.length > 0 && (
@@ -353,7 +374,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                         <Radio className="w-3.5 h-3.5" /> Có {sceneOffTracks.length} đoạn cần lưu ý OFF:
                       </div>
                       {sceneOffTracks.map((off) => (
-                        <p key={off.id}>
+                        <p key={off.id} className="whitespace-pre-line">
                           • <strong>{off.character}:</strong> {off.lineOrDescription} (
                           {off.status === 'recorded_on_set'
                             ? 'Đã thu'
