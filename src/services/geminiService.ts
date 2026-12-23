@@ -345,8 +345,13 @@ B. TUYỆT ĐỐI BỎ QUA (không tạo item)
 6. Điện thoại 2 chiều ghi rõ cả 2 bối cảnh (VD: "Nghĩa trang // Phòng Cẩm Linh").
 7. Cuộc gọi KHÔNG ghi thoại đầu dây bên kia (VD: "Bên kia nói gì đó...").
 ${b503Rule}
+LƯU Ý QUAN TRỌNG
+- Diễn viên có mặt trong phân đoạn và nói trực tiếp thì đã được thu tại hiện trường: KHÔNG ghi vào OFF.
+- Bình luận (comment/livestream) là giọng của người xem, cần người đọc: character ghi "Giọng đọc bình luận", KHÔNG ghi tên diễn viên đang livestream hay đang xem. Không chép thoại trực tiếp của diễn viên đó vào item bình luận.
+- Giọng phát qua loa máy tính/điện thoại/TV của đoạn đã quay hoặc thu ở phân đoạn trước (vd PĐ 4 mở lại nội dung PĐ 3): KHÔNG tạo item, kể cả khi kịch bản ghi (OFF).
+
 C. GOM NHÓM VÀ CHÉP NGUYÊN VĂN
-- Chỉ gom các dòng cùng 1 nhóm (nhiều bình luận liền nhau, chuỗi tin nhắn qua lại) trong cùng 1 [PĐ X]. Không trộn bình luận/tin nhắn với thoại OFF, độc thoại hay chữ viết tay khác.
+- Gom các dòng cùng 1 nhóm (nhiều bình luận, chuỗi tin nhắn) trong cùng 1 [PĐ X] thành 1 item. Loại OFF khác nhau thì để item riêng, ứng dụng sẽ tự gộp khi hiển thị.
 - lineOrDescription: chép NGUYÊN VĂN từng chữ, từng dòng, giữ nguyên dấu. Không tóm tắt, không lược bỏ, không sửa lỗi.
 - sceneNumber: chỉ chép đúng mã trong thẻ [PĐ X].
 - Không có đoạn OFF nào thì trả về "offTracks": [].
@@ -401,6 +406,47 @@ function splitScriptIntoSceneChunks(scriptText: string, scenesPerChunk = 4): str
   return chunks;
 }
 
+const PLAYBACK_NOTE = /(qua|từ|trên) loa|loa (máy|điện thoại|tivi|tv)|phát lại/i;
+const COMMENT_NOTE = /bình luận|comment/i;
+
+const OFF_TYPE_LABELS: Record<OffTrackType, string> = {
+  READING_TEXT: 'Đọc chữ/tin nhắn',
+  PHONE_CALL: 'Điện thoại',
+  OFF_SCREEN: 'Ngoài hình',
+  MONOLOGUE_VO: 'Độc thoại',
+  AMBIENCE_SFX: 'Tiếng nền',
+};
+
+/** Gộp mọi mục OFF của cùng 1 phân đoạn thành 1 thẻ */
+function mergeOffTracksByScene(items: OffTrackItem[]): OffTrackItem[] {
+  const groups = new Map<string, OffTrackItem[]>();
+  for (const item of items) {
+    const key = item.sceneNumber === '?' ? item.id : sceneKey(item.sceneNumber);
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+
+  const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
+
+  return [...groups.values()].map((group) => {
+    if (group.length === 1) return group[0];
+    const sameCharacter = unique(group.map((i) => i.character)).length === 1;
+    const sameType = unique(group.map((i) => i.type)).length === 1;
+    return {
+      ...group[0],
+      character: unique(group.map((i) => i.character)).join(', '),
+      lineOrDescription: group
+        .map((i) => {
+          const label = [sameCharacter ? '' : i.character, sameType ? '' : `(${OFF_TYPE_LABELS[i.type]})`]
+            .filter(Boolean)
+            .join(' ');
+          return `• ${label ? `${label}: ` : ''}${i.lineOrDescription}`;
+        })
+        .join('\n'),
+      note: unique(group.map((i) => i.note)).join('; '),
+    };
+  });
+}
+
 // LƯỢT 2: Quét từng cụm 4 phân đoạn để không sót và đủ ngữ cảnh
 async function extractOffTracksWithGemini(
   apiKey: string,
@@ -420,11 +466,13 @@ async function extractOffTracksWithGemini(
 
     const mapped: OffTrackItem[] = items
       .filter((o) => o && o.type !== 'AMBIENCE_SFX')
+      // Bỏ giọng phát lại qua loa (đã thu ở phân đoạn gốc)
+      .filter((o) => !(o.type === 'OFF_SCREEN' && PLAYBACK_NOTE.test(o.note || '')))
       .map((o, idx) => ({
         id: `${projectId}_off_${cIdx}_${idx}_${Date.now()}`,
         projectId,
         sceneNumber: cleanSceneNumber(o.sceneNumber, '?'),
-        character: o.character || 'Không rõ',
+        character: COMMENT_NOTE.test(o.note || '') ? 'Giọng đọc bình luận' : o.character || 'Không rõ',
         type: VALID_OFF_TYPES.includes(o.type) ? o.type : 'OFF_SCREEN',
         lineOrDescription: o.lineOrDescription || '',
         note: o.note || '',
@@ -440,7 +488,7 @@ async function extractOffTracksWithGemini(
     }
   }
 
-  return allOffTracks;
+  return mergeOffTracksByScene(allOffTracks);
 }
 
 export async function analyzeScriptWithGemini(
