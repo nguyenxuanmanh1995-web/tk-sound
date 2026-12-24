@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,9 +31,25 @@ jobs:
 
       - name: Build web app
         run: npm run build
+        env:
+          VITE_APP_BUILD: ${{ github.run_number }}
 
       - name: Sync Capacitor Android
         run: npx cap sync android
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Chua co secret DEBUG_KEYSTORE_B64"
+            exit 1
+          fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
+      - name: Set version number
+        run: sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
 
       - name: Build Debug APK
         working-directory: android
@@ -43,3 +62,10 @@ jobs:
         with:
           name: TienKySound-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk TienKySound.apk
+          gh release create "apk-${{ github.run_number }}" TienKySound.apk --title "Ban ${{ github.run_number }}" --notes "APK tu dong" --latest
