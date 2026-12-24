@@ -109,6 +109,19 @@ function toVietnameseError(message: string, status: number, model: string): stri
   return `AI báo lỗi (${status}): ${message.slice(0, 200)}`;
 }
 
+/** Đợi tới khi người dùng quay lại app (Android hay ngắt mạng khi app chạy nền) */
+function waitUntilVisible(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') return Promise.resolve();
+  return new Promise((resolve) => {
+    const onChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', onChange);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
+}
+
 async function callGemini(
   apiKey: string,
   modelName: string,
@@ -140,6 +153,11 @@ async function callGemini(
       body: JSON.stringify(body),
     });
   } catch {
+    if (attempt < 4) {
+      await waitUntilVisible();
+      await sleep(3000);
+      return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
+    }
     throw new Error(
       'Không thể kết nối tới máy chủ Gemini (Failed to fetch). Vui lòng kiểm tra Wi-Fi/4G, VPN hoặc thử lại.'
     );
@@ -151,6 +169,12 @@ async function callGemini(
     data = (await res.json()) as GeminiResponse;
   } catch {
     data = {};
+    // Phản hồi bị đứt giữa chừng thì gọi lại
+    if (res.ok && attempt < 4) {
+      await waitUntilVisible();
+      await sleep(3000);
+      return callGemini(cleanKey, targetModel, parts, expectJson, attempt + 1);
+    }
   }
 
   if (!res.ok || data.error) {
@@ -509,13 +533,23 @@ async function extractOffTracksWithGemini(
   scriptText: string,
   fileName: string,
   projectId: string,
-  learnedRules: string[]
+  learnedRules: string[],
+  onProgress?: (message: string) => void
 ): Promise<OffTrackItem[]> {
   const chunks = splitScriptIntoSceneChunks(scriptText, 4);
   const isB503 = isB503Project(fileName, scriptText);
   const allOffTracks: OffTrackItem[] = [];
+  const startedAt = Date.now();
 
   for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    // Thời gian còn lại tính theo tốc độ thực tế của các cụm đã xong
+    let remaining = '';
+    if (cIdx > 0) {
+      const seconds = Math.ceil((((Date.now() - startedAt) / cIdx) * (chunks.length - cIdx)) / 1000);
+      remaining = seconds >= 60 ? ` - còn khoảng ${Math.ceil(seconds / 60)} phút` : ` - còn khoảng ${seconds} giây`;
+    }
+    onProgress?.(`Đang lọc OFF cụm ${cIdx + 1}/${chunks.length}${remaining}`);
+
     const offPrompt = buildOffPrompt(chunks[cIdx], fileName, cIdx, chunks.length, isB503, learnedRules);
     const parsedOff = await callGeminiJson<ParsedOffTracksAIResponse>(apiKey, modelName, [{ text: offPrompt }]);
     const items = Array.isArray(parsedOff.offTracks) ? parsedOff.offTracks : [];
@@ -556,7 +590,8 @@ export async function analyzeScriptWithGemini(
   scriptText: string,
   fileName: string,
   highMicThreshold: number,
-  learnedRules: string[] = []
+  learnedRules: string[] = [],
+  onProgress?: (message: string) => void
 ): Promise<{ project: ScriptProject; offTracks: OffTrackItem[] }> {
   const truncatedText = scriptText.slice(0, 350000);
 
@@ -574,6 +609,7 @@ export async function analyzeScriptWithGemini(
     highMicThreshold,
     isB503Project(fileName, scriptText)
   );
+  onProgress?.('Bước 1/2: đang phân tích cả tập (chưa tính được thời gian còn lại)');
   const parsed = await callGeminiJson<ParsedScriptOnlyAIResponse>(apiKey, modelName, [{ text: scriptPrompt }]);
   const projectId = `proj_${Date.now()}`;
 
@@ -617,7 +653,7 @@ export async function analyzeScriptWithGemini(
   };
 
   // LƯỢT 2: chỉ lọc OFF
-  const offTracks = await extractOffTracksWithGemini(apiKey, modelName, scriptText, fileName, projectId, learnedRules);
+  const offTracks = await extractOffTracksWithGemini(apiKey, modelName, scriptText, fileName, projectId, learnedRules, onProgress);
 
   return { project, offTracks };
 }
