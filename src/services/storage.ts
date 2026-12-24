@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   highMicThreshold: 8,
 };
 
-const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro']);
+const DEPRECATED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro', 'gemini-3.5-pro']);
 
 function migrateSettings(rawSettings?: Partial<AppSettings>): AppSettings {
   const merged = { ...DEFAULT_SETTINGS, ...(rawSettings || {}) };
