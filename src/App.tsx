@@ -3,6 +3,7 @@ import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff,
 import type { BulkChange, OffRevision, Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
+import { enableNotifications, syncNotifications } from './services/notifications';
 import { attachFormat, readDocxFormat } from './services/scriptFormat';
 import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
@@ -63,6 +64,11 @@ export function App() {
     }
   }, [state, loaded]);
 
+  // Lịch hoặc danh sách OFF thay đổi thì đặt lại thông báo 7 giờ sáng
+  useEffect(() => {
+    if (loaded) syncNotifications(state);
+  }, [loaded, state.schedules, state.offTracks, state.projects, state.settings.highMicThreshold, state.activeProjectId]);
+
   const activeProject =
     state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
 
@@ -104,6 +110,19 @@ export function App() {
     let successCount = 0;
     const failedFiles: string[] = [];
 
+    // Cố giữ màn hình sáng khi đang phân tích (máy không hỗ trợ thì bỏ qua)
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    const keepAwake = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        wakeLock = await (navigator as any).wakeLock?.request('screen');
+      } catch {
+        wakeLock = null;
+      }
+    };
+    void keepAwake();
+    document.addEventListener('visibilitychange', keepAwake);
+
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -127,7 +146,9 @@ export function App() {
             text,
             file.name,
             highMicThreshold,
-            state.learnedRules ?? []
+            state.learnedRules ?? [],
+            (message) =>
+              setScriptQueue((prev) => ({ ...prev, statusMsg: `[${i + 1}/${files.length}] ${message}` }))
           );
           if (/\.docx$/i.test(file.name)) {
             try {
@@ -168,6 +189,8 @@ export function App() {
         }));
       }
     } finally {
+      document.removeEventListener('visibilitychange', keepAwake);
+      void (wakeLock as { release: () => Promise<void> } | null)?.release();
       setScriptQueue((prev) => ({
         ...prev,
         loading: false,
@@ -516,6 +539,7 @@ export function App() {
 
         {activeTab === 'settings' && (
           <SettingsTab
+            onEnableNotifications={() => enableNotifications(state)}
             settings={state.settings}
             fullState={state}
             onUpdateSettings={handleUpdateSettings}
