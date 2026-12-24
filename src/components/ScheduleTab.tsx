@@ -11,7 +11,7 @@ import {
   Radio,
   Trash2,
 } from 'lucide-react';
-import type { AppSettings, OffTrackItem, ScheduleDay, ScriptProject } from '../types';
+import type { AppSettings, OffTrackItem, ScheduleDay, ScriptProject, Scene } from '../types';
 import { extractExcelScheduleText, fileToBase64 } from '../services/fileParsers';
 import {
   analyzeExcelScheduleWithGemini,
@@ -20,9 +20,13 @@ import {
 
 import { ScheduleSearch } from './ScheduleSearch';
 import { askScheduleWithGemini } from '../services/geminiService';
-import { dayRisks, matchScene } from '../services/scheduleInfo';
+import { dayRisks, findScene } from '../services/scheduleInfo';
+import { ScriptView } from './ScriptView';
 
 interface ScheduleTabProps {
+  projects: ScriptProject[];
+  onUpdateScene: (projectId: string, sceneId: string, patch: Partial<Scene>) => void;
+  onLoadFormat: (projectId: string, file: File) => Promise<void>;
   schedules: ScheduleDay[];
   activeProject: ScriptProject | null;
   offTracks: OffTrackItem[];
@@ -35,6 +39,9 @@ interface ScheduleTabProps {
 }
 
 export const ScheduleTab: React.FC<ScheduleTabProps> = ({
+  projects,
+  onUpdateScene,
+  onLoadFormat,
   schedules,
   activeProject,
   offTracks,
@@ -51,6 +58,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [focusScene, setFocusScene] = useState('');
+  const [openScript, setOpenScript] = useState('');
 
   const showScene = (dayId: string, sceneKeyText: string) => {
     setSelectedDayId(dayId);
@@ -232,7 +240,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 <span className="text-left">
                   {day.dateLabel || day.dayTitle}
                   <span className="block text-[10px] opacity-80">
-                    {[`${day.maxMicsNeeded} mic`, ...dayRisks(day, activeProject).map((r) => r.label.split(' ')[0])].join(' · ')}
+                    {[`${day.maxMicsNeeded} mic`, ...dayRisks(day, projects).map((r) => r.label.split(' ')[0])].join(' · ')}
                   </span>
                 </span>
               </button>
@@ -250,7 +258,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           {/* Đọc lướt: số mic và rủi ro ngay đầu ngày */}
           <div className="rounded-2xl border-2 border-amber-500 bg-amber-500/10 p-3.5 space-y-1">
             <p className="text-base font-bold text-amber-300">Tối đa {activeDay.maxMicsNeeded} micro cài áo</p>
-            {dayRisks(activeDay, activeProject).map((risk) => (
+            {dayRisks(activeDay, projects).map((risk) => (
               <p key={risk.label} className="text-sm font-semibold text-rose-300">
                 {risk.label}: PĐ {risk.scenes.join(', ')}
               </p>
@@ -325,13 +333,15 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           {/* Scene-by-Scene Schedule Breakdown */}
           <div className="space-y-2.5">
             {activeDay.entries.map((entry, idx) => {
-              const matchedScene = matchScene(entry, activeProject);
+              const found = findScene(entry, projects);
+              const matchedScene = found?.scene;
+              const scriptKey = `${activeDay.id}_${idx}`;
               const isFocused = focusScene === `${entry.episode ?? ''}|${entry.sceneNumber}`;
               const sceneOffTracks = offTracks.filter(
                 (o) =>
                   matchedScene !== undefined &&
-                  o.projectId === activeProject?.id &&
-                  o.sceneNumber.toLowerCase() === entry.sceneNumber.toLowerCase()
+                  o.projectId === found?.project.id &&
+                  o.sceneNumber.toLowerCase() === matchedScene.sceneNumber.toLowerCase()
               );
               const isHighMic = entry.estimatedMics >= settings.highMicThreshold;
 
@@ -417,6 +427,28 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                         </p>
                       ))}
                     </div>
+                  )}
+
+                  {found?.scene.scriptText ? (
+                    <>
+                      <button
+                        onClick={() => setOpenScript(openScript === scriptKey ? '' : scriptKey)}
+                        className="w-full rounded-xl py-2.5 text-xs font-semibold border border-amber-500/60 text-amber-300"
+                      >
+                        {openScript === scriptKey ? 'Đóng kịch bản' : 'Xem kịch bản đoạn này'}
+                      </button>
+                      {openScript === scriptKey && (
+                        <ScriptView
+                          scene={found.scene}
+                          onChange={(patch) => onUpdateScene(found.project.id, found.scene.id, patch)}
+                          onLoadFormat={(file) => onLoadFormat(found.project.id, file)}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Chưa ghép được kịch bản{entry.episode ? ` Tập ${entry.episode}` : ''} cho đoạn này.
+                    </p>
                   )}
 
                   <button

@@ -93,6 +93,14 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
     return found.episodeName?.trim() || found.title;
   };
 
+  // Số tập lấy từ tên file hoặc tên tập, dùng để xếp 1 → 10
+  const episodeNumber = (projectId: string) => {
+    const found = projects.find((p) => p.id === projectId);
+    const match = `${found?.fileName} ${found?.episodeName}`.normalize('NFC').match(/tập\s*(\d+)/i);
+    return match ? Number(match[1]) : 999;
+  };
+  const sortedProjects = [...projects].sort((a, b) => episodeNumber(a.id) - episodeNumber(b.id));
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sceneNumber.trim() || !lineOrDescription.trim()) return;
@@ -131,6 +139,12 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
     if (typeFilter !== 'all' && item.type !== typeFilter) return false;
     return true;
   });
+  // Xếp theo tập, trong tập xếp theo số phân đoạn
+  filtered.sort(
+    (a, b) =>
+      episodeNumber(a.projectId) - episodeNumber(b.projectId) ||
+      a.sceneNumber.localeCompare(b.sceneNumber, 'vi', { numeric: true })
+  );
 
   const pendingCount = projectScoped.filter((i) => i.status === 'pending').length;
   const recordedCount = projectScoped.filter((i) => i.status === 'recorded_on_set').length;
@@ -144,7 +158,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
         </button>
       )}
       <BulkFix
-        projects={projects}
+        projects={sortedProjects}
         offTracks={offTracks}
         defaultProjectId={activeProjectId}
         labelOf={(id) => String(getProjectLabel(id))}
@@ -318,7 +332,7 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
           >
             Tất cả tập ({offTracks.length})
           </button>
-          {projects.map((p) => {
+          {sortedProjects.map((p) => {
             const count = offTracks.filter((i) => i.projectId === p.id).length;
             const label = p.episodeName?.trim() || p.title;
             return (
