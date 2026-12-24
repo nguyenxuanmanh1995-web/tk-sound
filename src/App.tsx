@@ -476,6 +476,9 @@ export function App() {
       <main className="flex-1 px-3.5 pt-3.5 overflow-y-auto">
         {activeTab === 'schedule' && (
           <ScheduleTab
+            projects={state.projects}
+            onUpdateScene={handleUpdateScene}
+            onLoadFormat={handleLoadFormat}
             schedules={state.schedules}
             activeProject={activeProject}
             offTracks={state.offTracks}
