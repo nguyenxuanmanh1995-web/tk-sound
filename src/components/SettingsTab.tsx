@@ -23,6 +23,7 @@ import {
 } from '../services/googleDriveService';
 
 interface SettingsTabProps {
+  onEnableNotifications: () => Promise<string>;
   settings: AppSettings;
   fullState?: AppDataState;
   onUpdateSettings: (next: AppSettings) => void;
@@ -32,6 +33,7 @@ interface SettingsTabProps {
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
+  onEnableNotifications,
   settings,
   fullState,
   onUpdateSettings,
@@ -39,6 +41,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onClearAllData,
   stats,
 }) => {
+  const [notifyMessage, setNotifyMessage] = useState('');
   const restoreInputRef = useRef<HTMLInputElement>(null);
   const [apiKeyInput, setApiKeyInput] = useState(settings.geminiApiKey);
   const [testing, setTesting] = useState(false);
@@ -169,6 +172,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
+      {/* Thông báo hằng ngày */}
+      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-2">
+        <h2 className="font-semibold text-amber-400">Thông báo 7 giờ sáng</h2>
+        <p className="text-xs text-slate-400">Nhắc đoạn OFF cần thu hôm nay, và cảnh đông người, mưa của ngày mai.</p>
+        <button
+          onClick={async () => setNotifyMessage(await onEnableNotifications())}
+          className="w-full rounded-xl bg-amber-500 text-slate-950 font-semibold py-3 text-sm"
+        >
+          Bật và gửi thử
+        </button>
+        {notifyMessage && <p className="text-xs text-amber-300">{notifyMessage}</p>}
+      </div>
+
       {/* Cập nhật ứng dụng */}
       <div className="rounded-2xl bg-slate-900 border border-amber-500/60 p-4 space-y-2">
         <h2 className="font-semibold text-amber-400">Cập nhật ứng dụng</h2>
