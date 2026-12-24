@@ -16,6 +16,8 @@ interface GeminiResponse {
 type GeminiPart = { text?: string; inlineData?: { mimeType: string; data: string } };
 
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+/** Lịch quay luôn dùng bản Flash nhẹ cho nhanh và nhiều lượt */
+const SCHEDULE_MODEL = FALLBACK_MODEL;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -731,7 +733,7 @@ Trả về JSON:
 /** Trả lời câu hỏi bất kỳ về lịch quay đã nạp */
 export async function askScheduleWithGemini(
   apiKey: string,
-  modelName: string,
+  _modelName: string,
   schedules: ScheduleDay[],
   question: string
 ): Promise<string> {
@@ -762,7 +764,7 @@ LỊCH QUAY (JSON): ${JSON.stringify(data)}
 
 CÂU HỎI: ${question}`;
 
-  return (await callGemini(apiKey, modelName, [{ text: prompt }], false)).trim();
+  return (await callGemini(apiKey, SCHEDULE_MODEL, [{ text: prompt }], false)).trim();
 }
 
 interface ParsedScheduleAIResponse {
@@ -788,7 +790,8 @@ interface ParsedScheduleAIResponse {
 
 function buildScriptContextForSchedule(scenes: Scene[]): string {
   if (!scenes.length) return 'Chưa có dữ liệu kịch bản.';
-  return scenes
+  const rule = 'CHỈ đối chiếu khi lịch đúng cùng phim, cùng tập và trùng diễn viên. Khác thì bỏ qua hoàn toàn kịch bản này.\n';
+  return rule + scenes
     .map(
       (s) =>
         `PĐ ${s.sceneNumber} (${s.locationType} - ${s.timeOfDay}): ${s.summary} | Nhân vật: ${s.characters.join(
@@ -800,7 +803,7 @@ function buildScriptContextForSchedule(scenes: Scene[]): string {
 
 export async function analyzeScheduleImageWithGemini(
   apiKey: string,
-  modelName: string,
+  _modelName: string,
   imageBase64: string,
   mimeType: string,
   project: ScriptProject | null,
@@ -846,7 +849,7 @@ Trả về JSON theo schema:
   ]
 }`;
 
-  const parsed = await callGeminiJson<ParsedScheduleAIResponse>(apiKey, modelName, [
+  const parsed = await callGeminiJson<ParsedScheduleAIResponse>(apiKey, SCHEDULE_MODEL, [
     { text: prompt },
     { inlineData: { mimeType, data: imageBase64 } },
   ]);
@@ -855,7 +858,7 @@ Trả về JSON theo schema:
 
 export async function analyzeExcelScheduleWithGemini(
   apiKey: string,
-  modelName: string,
+  _modelName: string,
   excelText: string,
   project: ScriptProject | null,
   highMicThreshold: number
@@ -901,7 +904,7 @@ Trả về JSON theo schema:
   ]
 }`;
 
-  const parsed = await callGeminiJson<ParsedScheduleAIResponse>(apiKey, modelName, [{ text: prompt }]);
+  const parsed = await callGeminiJson<ParsedScheduleAIResponse>(apiKey, SCHEDULE_MODEL, [{ text: prompt }]);
   // Loại ngày trống ngay trong code, không phụ thuộc vào AI
   return mapScheduleDays(parsed, project?.id || 'general', 'excel', highMicThreshold).filter(
     (day) => day.entries.length > 0
