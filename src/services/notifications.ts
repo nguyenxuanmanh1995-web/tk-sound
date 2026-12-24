@@ -15,13 +15,12 @@ const idOf = (d: Date) => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d
 
 /** Nội dung nhắc cho ngày mai: số mic, cảnh đông người, mưa... */
 function tomorrowText(days: ScheduleDay[], state: AppDataState): string {
-  const project = state.projects.find((p) => p.id === state.activeProjectId) ?? null;
   const limit = state.settings.highMicThreshold;
   const mics = Math.max(...days.map((d) => d.maxMicsNeeded));
   const crowded = days.flatMap((d) =>
     d.entries.filter((e) => e.estimatedMics >= limit || e.castCount >= limit).map((e) => e.sceneNumber)
   );
-  const risks = days.flatMap((d) => dayRisks(d, project)).map((r) => `${r.label}: PĐ ${r.scenes.join(', ')}`);
+  const risks = days.flatMap((d) => dayRisks(d, state.projects)).map((r) => `${r.label}: PĐ ${r.scenes.join(', ')}`);
   return [
     `Ngày mai: tối đa ${mics} mic cài`,
     crowded.length ? `Đông người: PĐ ${crowded.join(', ')}` : '',
