@@ -20,7 +20,7 @@ import {
 
 import { ScheduleSearch } from './ScheduleSearch';
 import { askScheduleWithGemini } from '../services/geminiService';
-import { dayRisks } from '../services/scheduleInfo';
+import { dayRisks, matchScene } from '../services/scheduleInfo';
 
 interface ScheduleTabProps {
   schedules: ScheduleDay[];
@@ -50,6 +50,13 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [focusScene, setFocusScene] = useState('');
+
+  const showScene = (dayId: string, sceneKeyText: string) => {
+    setSelectedDayId(dayId);
+    setFocusScene(sceneKeyText);
+    setTimeout(() => document.getElementById('pd-dang-tim')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+  };
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const activeDay = schedules.find((s) => s.id === selectedDayId) || schedules[0] || null;
@@ -235,7 +242,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       )}
 
       {/* Active Schedule Day Details */}
-      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={setSelectedDayId}
+      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={showScene}
           onAsk={(question) => askScheduleWithGemini(settings.geminiApiKey, settings.modelName, schedules, question)} />}
 
       {activeDay ? (
@@ -248,9 +255,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                 {risk.label}: PĐ {risk.scenes.join(', ')}
               </p>
             ))}
-            {dayRisks(activeDay, activeProject).length === 0 && (
-              <p className="text-xs text-slate-300">Lịch không ghi cảnh mưa, nước hay không mặc áo.</p>
-            )}
           </div>
 
           {/* High Mic Alert Banner */}
@@ -321,18 +325,21 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
           {/* Scene-by-Scene Schedule Breakdown */}
           <div className="space-y-2.5">
             {activeDay.entries.map((entry, idx) => {
-              const matchedScene = activeProject?.scenes.find(
-                (s) => s.sceneNumber.toLowerCase() === entry.sceneNumber.toLowerCase()
-              );
+              const matchedScene = matchScene(entry, activeProject);
+              const isFocused = focusScene === `${entry.episode ?? ''}|${entry.sceneNumber}`;
               const sceneOffTracks = offTracks.filter(
-                (o) => o.sceneNumber.toLowerCase() === entry.sceneNumber.toLowerCase()
+                (o) =>
+                  matchedScene !== undefined &&
+                  o.projectId === activeProject?.id &&
+                  o.sceneNumber.toLowerCase() === entry.sceneNumber.toLowerCase()
               );
               const isHighMic = entry.estimatedMics >= settings.highMicThreshold;
 
               return (
                 <div
                   key={`${entry.sceneNumber}_${idx}`}
-                  className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                  id={isFocused ? 'pd-dang-tim' : undefined}
+                  className={`rounded-2xl border p-3.5 space-y-2.5 ${isFocused ? 'ring-2 ring-amber-400' : ''} ${
                     isHighMic
                       ? 'bg-rose-950/20 border-rose-800/70'
                       : 'bg-slate-900 border-slate-800'
@@ -342,7 +349,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 font-bold text-xs">
-                          PĐ {entry.sceneNumber}
+                          {entry.episode ? `Tập ${entry.episode} · ` : ''}PĐ {entry.sceneNumber}
                         </span>
                         {entry.timeSlot && (
                           <span className="text-[11px] text-slate-400 font-medium">
@@ -384,7 +391,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
                     </div>
                   )}
 
-                  {(entry.notes || matchedScene?.soundWarnings.length) && (
+                  {Boolean(entry.notes || matchedScene?.soundWarnings.length) && (
                     <div className="rounded-xl bg-amber-950/35 border border-amber-800/50 p-2.5 text-[11px] text-amber-200 space-y-1">
                       {entry.notes && <p>• {entry.notes}</p>}
                       {matchedScene?.soundWarnings.map((w, i) => (

@@ -3,7 +3,7 @@ import type { ScheduleDay, ScheduleSceneEntry } from '../types';
 
 interface ScheduleSearchProps {
   schedules: ScheduleDay[];
-  onSelectDay: (dayId: string) => void;
+  onSelectDay: (dayId: string, sceneKeyText: string) => void;
   onAsk: (question: string) => Promise<string>;
 }
 
@@ -103,7 +103,7 @@ export const ScheduleSearch: React.FC<ScheduleSearchProps> = ({ schedules, onSel
           {hits.map(({ day, entry }, i) => (
             <button
               key={`${day.id}_${i}`}
-              onClick={() => onSelectDay(day.id)}
+              onClick={() => onSelectDay(day.id, `${entry.episode ?? ''}|${entry.sceneNumber}`)}
               className="block w-full text-left rounded-lg bg-slate-800 p-2 text-xs text-slate-200"
             >
               <strong>{day.dateLabel}</strong> · PĐ {entry.sceneNumber}
