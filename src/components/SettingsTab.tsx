@@ -169,6 +169,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
+      {/* Cập nhật ứng dụng */}
+      <div className="rounded-2xl bg-slate-900 border border-amber-500/60 p-4 space-y-2">
+        <h2 className="font-semibold text-amber-400">Cập nhật ứng dụng</h2>
+        <p className="text-xs text-slate-400">Bản đang dùng: {import.meta.env.VITE_APP_BUILD || 'chưa rõ'}</p>
+        <a
+          href="https://github.com/nguyenxuanmanh1995-web/tk-sound/releases/latest/download/TienKySound.apk"
+          target="_blank"
+          rel="noreferrer"
+          className="block text-center rounded-xl bg-amber-500 text-slate-950 font-semibold py-3 text-sm"
+        >
+          Tải bản mới
+        </a>
+        <p className="text-xs text-slate-400">Tải xong thì mở file vừa tải và bấm Cài đặt.</p>
+      </div>
+
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
         <div className="flex items-center gap-2 text-amber-400 font-semibold">
           <Key className="w-5 h-5" />
@@ -264,7 +279,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               Gemini 3.5 Flash Lite (Khuyên dùng - Nhanh, đọc ảnh &amp; kịch bản dài)
             </option>
             <option value="gemini-3.5-flash">Gemini 3.5 Flash (Cân bằng tốc độ &amp; độ sâu)</option>
-            <option value="gemini-3.5-pro">Gemini 3.5 Pro (Phân tích sâu hơn)</option>
+            <option value="gemini-3.1-pro-preview">Gemini 3.1 Pro Preview (Phân tích sâu - cần trả phí)</option>
           </select>
         </div>
 
