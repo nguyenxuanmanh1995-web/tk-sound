@@ -409,6 +409,9 @@ LƯU Ý QUAN TRỌNG
 - Khi kịch bản ghi nhân vật có mặt "mở bình luận đọc" (vd Cẩm Linh xem iPad): CHỈ tạo item cho giọng của những người bình luận. KHÔNG tạo item cho nhân vật đang đọc, kể cả chữ khác trên màn hình gắn với tên nhân vật đó.
 - Giọng phát qua loa máy tính/điện thoại/TV của đoạn đã quay hoặc thu ở phân đoạn trước (vd PĐ 4 mở lại nội dung PĐ 3): KHÔNG tạo item, kể cả khi kịch bản ghi (OFF).
 
+CHỮ ĐANG VIẾT / ĐANG GÕ
+- Chữ hiện trên màn hình Word, máy tính, hoặc đang viết trên giấy/nhật ký: BẮT BUỘC lấy OFF giọng NGƯỜI VIẾT (READING_TEXT), kể cả khi người viết có mặt trong cảnh, vì họ không nói thành tiếng. Chép đủ mọi đoạn, nguyên văn.
+
 TIN NHẮN VÀ ĐIỆN THOẠI
 - Tin nhắn: mỗi tin 1 dòng riêng (xuống dòng bằng \\n), ghi rõ ai gửi cho ai, vd: Khánh Vy → mèo đen: "nội dung nguyên văn". character là người gửi.
 - Nếu trong phân đoạn (thường ở "Ghi chú" cuối đoạn) có nói một nick hay số lạ là ai, ghi vào note, vd: "mèo đen là <tên thật>".
@@ -492,8 +495,54 @@ function dropViewerScreenText(items: OffTrackItem[]): OffTrackItem[] {
       i.type !== 'READING_TEXT' ||
       !commentScenes.has(sceneKey(i.sceneNumber)) ||
       !/màn hình|ipad/i.test(i.note) ||
-      /tin nhắn|sms|chat|inbox|nhật ký|thư|viết tay/i.test(i.note)
+      /tin nhắn|sms|chat|inbox|nhật ký|thư|viết|gõ|word/i.test(i.note)
   );
+}
+
+/** "Màn hình laptop – trang Word:" rồi tới dòng chữ được gõ */
+const TYPED_HEADER = /^(?:\/\/\s*)?màn hình (?:laptop|lap top|máy tính)[^:]*word[^:]*:\s*(.*)$/i;
+
+function findWriter(body: string): string {
+  const match = body
+    .normalize('NFC')
+    .match(/(\p{Lu}\p{Ll}+(?: \p{Lu}\p{Ll}+)?) (?:tiếp tục viết|tiếp tục gõ|gõ|viết|mở balo|mở laptop)/u);
+  return match ? match[1] : 'Người viết';
+}
+
+/** Code tự bắt chữ gõ trên màn hình, phòng khi AI bỏ sót */
+function addTypedText(items: OffTrackItem[], scriptText: string, projectId: string): OffTrackItem[] {
+  const squash = (v: string) => v.normalize('NFC').replace(/\s+/g, '').toLowerCase();
+  const added: OffTrackItem[] = [];
+  for (const block of extractTaggedSceneBlocks(scriptText)) {
+    const lines = block.body.split('\n').map((l) => l.trim()).filter(Boolean);
+    const typed: string[] = [];
+    lines.forEach((line, i) => {
+      const header = line.normalize('NFC').match(TYPED_HEADER);
+      if (!header) return;
+      const text = header[1] || lines[i + 1] || '';
+      if (text && !text.startsWith('//')) typed.push(text);
+    });
+    const existing = squash(
+      items
+        .filter((o) => sceneKey(o.sceneNumber) === sceneKey(block.sceneNumber))
+        .map((o) => o.lineOrDescription)
+        .join('')
+    );
+    const missing = typed.filter((t) => !existing.includes(squash(t)));
+    if (!missing.length) continue;
+    added.push({
+      id: `${projectId}_off_typed_${sceneKey(block.sceneNumber)}`,
+      projectId,
+      sceneNumber: block.sceneNumber,
+      character: findWriter(block.body),
+      type: 'READING_TEXT',
+      lineOrDescription: missing.join('\n'),
+      note: 'Chữ gõ trên màn hình - thu giọng người viết',
+      status: 'pending',
+      createdAt: Date.now(),
+    });
+  }
+  return [...items, ...added];
 }
 
 /** Gộp mọi mục OFF của cùng 1 phân đoạn thành 1 thẻ */
@@ -581,7 +630,7 @@ async function extractOffTracksWithGemini(
     }
   }
 
-  return mergeOffTracksByScene(dropViewerScreenText(allOffTracks));
+  return mergeOffTracksByScene(addTypedText(dropViewerScreenText(allOffTracks), scriptText, projectId));
 }
 
 export async function analyzeScriptWithGemini(

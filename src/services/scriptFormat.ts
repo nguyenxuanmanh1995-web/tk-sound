@@ -89,6 +89,27 @@ export async function readDocxFormat(file: File): Promise<ScriptLine[]> {
   return lines;
 }
 
+const textOf = (s: Scene) => lineKey(s.originalScriptText ?? s.scriptText ?? '');
+
+/** So bản cũ và bản mới: PĐ cũ tương ứng PĐ mới nào, PĐ nào đã đổi */
+export function compareScripts(oldScenes: Scene[], newScenes: Scene[]) {
+  const sceneMap = new Map<string, string>();
+  const same = new Set<string>();
+  // Ưu tiên khớp theo nội dung (phòng khi chèn thêm cảnh làm đổi số), sau đó mới theo số
+  for (const old of oldScenes) {
+    const match = textOf(old) ? newScenes.find((n) => textOf(n) === textOf(old)) : undefined;
+    if (match) {
+      sceneMap.set(old.sceneNumber, match.sceneNumber);
+      same.add(match.sceneNumber);
+    }
+  }
+  for (const old of oldScenes) {
+    if (!sceneMap.has(old.sceneNumber)) sceneMap.set(old.sceneNumber, old.sceneNumber);
+  }
+  const changed = newScenes.filter((n) => !same.has(n.sceneNumber)).map((n) => n.sceneNumber);
+  return { sceneMap, changed };
+}
+
 /** Gắn định dạng vào từng phân đoạn, dò lần lượt theo thứ tự trong file */
 export function attachFormat(scenes: Scene[], lines: ScriptLine[]): Scene[] {
   let pointer = 0;
