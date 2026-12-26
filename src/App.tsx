@@ -4,7 +4,7 @@ import type { BulkChange, OffRevision, Scene, AppDataState, AppSettings, OffTrac
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
 import { enableNotifications, syncNotifications } from './services/notifications';
-import { attachFormat, readDocxFormat } from './services/scriptFormat';
+import { attachFormat, compareScripts, lineKey, readDocxFormat } from './services/scriptFormat';
 import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
 import { ScriptTab } from './components/ScriptTab';
@@ -83,7 +83,44 @@ export function App() {
     }));
   };
 
-  const handleQueueScripts = async (files: File[]) => {
+  /** Thay kịch bản cũ bằng bản sửa, giữ ảnh, trạng thái thu và mục tự thêm */
+  const handleReplaceProject = (oldId: string, project: ScriptProject, newOffTracks: OffTrackItem[]) => {
+    setState((prev) => {
+      const old = prev.projects.find((p) => p.id === oldId);
+      if (!old) return prev;
+      const { sceneMap } = compareScripts(old.scenes, project.scenes);
+      const fresh = newOffTracks.map((o) => ({ ...o, projectId: oldId }));
+      const carried: OffTrackItem[] = [];
+      const used = new Set<string>();
+      for (const item of prev.offTracks.filter((o) => o.projectId === oldId)) {
+        const sceneNumber = sceneMap.get(item.sceneNumber) ?? item.sceneNumber;
+        if (item.isManual || item.id.includes('_off_ai_')) {
+          carried.push({ ...item, sceneNumber });
+          continue;
+        }
+        const next = fresh.find((o) => o.sceneNumber === sceneNumber && !used.has(o.id));
+        if (next) {
+          used.add(next.id);
+          next.photos = item.photos;
+          // Lời thay đổi thì phải thu lại, nên để "Chưa thu"
+          if (lineKey(next.lineOrDescription) === lineKey(item.lineOrDescription)) next.status = item.status;
+        } else if (item.photos?.length || item.status !== 'pending') {
+          const tag = '[Bản kịch bản cũ] ';
+          carried.push({ ...item, sceneNumber, note: item.note.startsWith(tag) ? item.note : tag + item.note });
+        }
+      }
+      return {
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === oldId ? { ...project, id: oldId, title: old.title, episodeName: old.episodeName } : p
+        ),
+        activeProjectId: oldId,
+        offTracks: [...fresh, ...carried, ...prev.offTracks.filter((o) => o.projectId !== oldId)],
+      };
+    });
+  };
+
+  const handleQueueScripts = async (files: File[], replaceId?: string) => {
     if (!files.length) return;
 
     if (!state.settings.geminiApiKey.trim()) {
@@ -158,7 +195,18 @@ export function App() {
             }
           }
 
-          handleAddProject(project, offTracks);
+          const replaced = state.projects.find((p) => p.id === replaceId);
+          if (replaced) {
+            const { changed } = compareScripts(replaced.scenes, project.scenes);
+            handleReplaceProject(replaced.id, project, offTracks);
+            window.alert(
+              changed.length
+                ? `Đã cập nhật kịch bản. PĐ mới hoặc có sửa: ${changed.join(', ')}`
+                : 'Đã cập nhật kịch bản. Không thấy phân đoạn nào thay đổi.'
+            );
+          } else {
+            handleAddProject(project, offTracks);
+          }
           successCount++;
 
           if (i < files.length - 1) {
@@ -498,6 +546,9 @@ export function App() {
             settings={state.settings}
             queueState={scriptQueue}
             onQueueScripts={handleQueueScripts}
+            onReplaceScript={(id, file) => handleQueueScripts([file], id)}
+            onUpdateScene={handleUpdateScene}
+            onLoadFormat={handleLoadFormat}
             onSelectProject={(id) => setState((prev) => ({ ...prev, activeProjectId: id }))}
             onUpdateProject={handleUpdateProject}
             onDeleteProject={handleDeleteProject}
@@ -530,6 +581,19 @@ export function App() {
 
         {activeTab === 'takes' && (
           <TakeNotesTab
+            projects={state.projects}
+            onAddSpecialOff={(item) => setState((prev) => ({ ...prev, offTracks: [item, ...prev.offTracks] }))}
+            onToggleSpecialOff={(id) =>
+              setState((prev) => ({
+                ...prev,
+                offTracks: prev.offTracks.map((o) =>
+                  o.id === id ? { ...o, status: o.status === 'recorded_on_set' ? 'pending' : 'recorded_on_set' } : o
+                ),
+              }))
+            }
+            onDeleteSpecialOff={(id) =>
+              setState((prev) => ({ ...prev, offTracks: prev.offTracks.filter((o) => o.id !== id) }))
+            }
             takeNotes={state.takeNotes}
             offTracks={state.offTracks}
             activeProjectId={state.activeProjectId}

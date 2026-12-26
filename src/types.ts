@@ -19,6 +19,8 @@ export interface OffTrackItem {
   /** Ảnh chụp tại hiện trường (data URL) */
   photos?: string[];
   isManual?: boolean;
+  /** OFF đặc biệt ghi tại set, hiện màu đỏ */
+  special?: boolean;
   createdAt: number;
 }
 
