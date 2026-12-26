@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Clapperboard, Plus, Copy, Check, Trash2, Search } from 'lucide-react';
-import type { OffTrackItem, TakeNote, TakeStatus } from '../types';
+import type { OffTrackItem, ScriptProject, TakeNote, TakeStatus } from '../types';
+import { SpecialOff } from './SpecialOff';
 
 interface TakeNotesTabProps {
   takeNotes: TakeNote[];
@@ -10,6 +11,10 @@ interface TakeNotesTabProps {
   onClearPrefill: () => void;
   onAddTakeNote: (note: TakeNote) => void;
   onDeleteTakeNote: (id: string) => void;
+  projects: ScriptProject[];
+  onAddSpecialOff: (item: OffTrackItem) => void;
+  onToggleSpecialOff: (id: string) => void;
+  onDeleteSpecialOff: (id: string) => void;
 }
 
 const STATUS_BADGE: Record<TakeStatus, { label: string; cls: string }> = {
@@ -27,6 +32,10 @@ export const TakeNotesTab: React.FC<TakeNotesTabProps> = ({
   onClearPrefill,
   onAddTakeNote,
   onDeleteTakeNote,
+  projects,
+  onAddSpecialOff,
+  onToggleSpecialOff,
+  onDeleteSpecialOff,
 }) => {
   const [sceneNumber, setSceneNumber] = useState('');
   const [takeNumber, setTakeNumber] = useState('');
@@ -106,6 +115,14 @@ export const TakeNotesTab: React.FC<TakeNotesTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
+      <SpecialOff
+        projects={projects}
+        activeProjectId={activeProjectId}
+        items={offTracks.filter((o) => o.special)}
+        onAdd={onAddSpecialOff}
+        onToggle={onToggleSpecialOff}
+        onDelete={onDeleteSpecialOff}
+      />
       {/* Quick Log Form */}
       <form
         onSubmit={handleAdd}

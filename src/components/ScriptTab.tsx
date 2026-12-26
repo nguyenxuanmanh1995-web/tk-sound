@@ -13,7 +13,8 @@ import {
   Check,
   X,
 } from 'lucide-react';
-import type { AppSettings, ScriptProject } from '../types';
+import type { AppSettings, Scene, ScriptProject } from '../types';
+import { ScriptView } from './ScriptView';
 import type { ScriptQueueState } from '../App';
 
 interface ScriptTabProps {
@@ -26,7 +27,15 @@ interface ScriptTabProps {
   onUpdateProject: (id: string, updates: Partial<Pick<ScriptProject, 'title' | 'episodeName'>>) => void;
   onDeleteProject: (id: string) => void;
   onOpenSettings: () => void;
+  onReplaceScript: (projectId: string, file: File) => void;
+  onUpdateScene: (projectId: string, sceneId: string, patch: Partial<Scene>) => void;
+  onLoadFormat: (projectId: string, file: File) => Promise<void>;
 }
+
+const episodeNumber = (p: ScriptProject) => {
+  const match = `${p.fileName} ${p.episodeName}`.normalize('NFC').match(/tập\s*(\d+)/i);
+  return match ? Number(match[1]) : 999;
+};
 
 export const ScriptTab: React.FC<ScriptTabProps> = ({
   projects,
@@ -38,7 +47,15 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
   onUpdateProject,
   onDeleteProject,
   onOpenSettings,
+  onReplaceScript,
+  onUpdateScene,
+  onLoadFormat,
 }) => {
+  const [descending, setDescending] = useState(false);
+  const [showFullScript, setShowFullScript] = useState(false);
+  const sortedProjects = [...projects].sort(
+    (a, b) => (episodeNumber(a) - episodeNumber(b)) * (descending ? -1 : 1)
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [onlyHighMic, setOnlyHighMic] = useState(false);
@@ -75,6 +92,25 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
     const files = Array.from(fileList);
     e.target.value = '';
     onQueueScripts(files);
+  };
+
+  const handleUpdateFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !activeProject) return;
+    const next = file.name.normalize('NFC').match(/tập\s*(\d+)/i)?.[1];
+    const current = episodeNumber(activeProject);
+    const warning =
+      next && current !== 999 && Number(next) !== current
+        ? `CHÚ Ý: file này là Tập ${next}, bạn đang thay Tập ${current}. `
+        : '';
+    if (
+      window.confirm(
+        `${warning}Thay kịch bản bằng "${file.name}"? Ảnh và trạng thái thu được giữ, phần bạn tự sửa chữ trong kịch bản sẽ mất.`
+      )
+    ) {
+      onReplaceScript(activeProject.id, file);
+    }
   };
 
   const filteredScenes = (activeProject?.scenes || []).filter((sc) => {
@@ -162,7 +198,13 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
       {/* Project Switcher (hiển thị theo Số tập để dễ tìm) */}
       {projects.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {projects.map((p) => {
+          <button
+            onClick={() => setDescending(!descending)}
+            className="shrink-0 rounded-xl px-3 py-2 text-xs font-semibold border border-sky-600 text-sky-300"
+          >
+            {descending ? 'Xếp: 10 → 1' : 'Xếp: 1 → 10'}
+          </button>
+          {sortedProjects.map((p) => {
             const isActive = p.id === activeProject?.id;
             const tabLabel = p.episodeName?.trim() || p.title;
             return (
@@ -285,6 +327,46 @@ export const ScriptTab: React.FC<ScriptTabProps> = ({
               </div>
             )}
           </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setShowFullScript(!showFullScript)}
+              className="rounded-xl border border-amber-500/60 text-amber-300 py-2.5 text-xs font-semibold"
+            >
+              {showFullScript ? 'Đóng kịch bản' : 'Xem cả tập'}
+            </button>
+            <label
+              className={`text-center rounded-xl bg-amber-500 text-slate-950 py-2.5 text-xs font-semibold ${loading ? 'opacity-50' : ''}`}
+            >
+              {loading ? 'Đang xử lý...' : 'Cập nhật kịch bản'}
+              <input
+                type="file"
+                accept=".doc,.docx,.txt,.md"
+                disabled={loading}
+                className="hidden"
+                onChange={handleUpdateFile}
+              />
+            </label>
+          </div>
+
+          {showFullScript && (
+            <div className="space-y-4">
+              {activeProject.scenes.map((scene) =>
+                scene.scriptText ? (
+                  <ScriptView
+                    key={scene.id}
+                    scene={scene}
+                    onChange={(patch) => onUpdateScene(activeProject.id, scene.id, patch)}
+                    onLoadFormat={(file) => onLoadFormat(activeProject.id, file)}
+                  />
+                ) : (
+                  <p key={scene.id} className="text-xs text-slate-400">
+                    PĐ {scene.sceneNumber}: chưa lưu kịch bản. Bấm "Cập nhật kịch bản" và chọn lại file.
+                  </p>
+                )
+              )}
+            </div>
+          )}
 
           {/* Search & Filter */}
           <div className="flex gap-2">

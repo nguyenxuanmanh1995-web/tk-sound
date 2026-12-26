@@ -394,7 +394,9 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
             return (
               <div
                 key={item.id}
-                className="rounded-2xl bg-slate-900 border border-slate-800 p-3.5 space-y-2.5"
+                className={`rounded-2xl border p-3.5 space-y-2.5 ${
+                  item.special ? 'border-2 border-red-600 bg-red-950/40' : 'bg-slate-900 border-slate-800'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-1.5 flex-wrap">
