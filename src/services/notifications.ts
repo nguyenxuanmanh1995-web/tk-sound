@@ -64,6 +64,9 @@ function buildNotifications(state: AppDataState) {
   for (const { date } of byDate.values()) {
     const before = new Date(date);
     before.setDate(before.getDate() - 1);
+    const after = new Date(date);
+    after.setDate(after.getDate() + 1);
+    mornings.set(idOf(after), after);
     mornings.set(idOf(date), date);
     mornings.set(idOf(before), before);
   }
@@ -77,7 +80,10 @@ function buildNotifications(state: AppDataState) {
       next.setDate(next.getDate() + 1);
       const today = byDate.get(idOf(at));
       const tomorrow = byDate.get(idOf(next));
+      const previous = new Date(at);
+      previous.setDate(previous.getDate() - 1);
       const body = [
+        byDate.has(idOf(previous)) ? 'Hôm qua quay đủ chưa? Mở app để tích đoạn còn thiếu.' : '',
         today ? todayOffText(today.days, state) : '',
         tomorrow ? tomorrowText(tomorrow.days, state) : '',
       ]

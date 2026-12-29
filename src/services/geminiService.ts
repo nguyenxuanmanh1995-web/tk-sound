@@ -863,6 +863,7 @@ interface ParsedScheduleAIResponse {
     entries: Array<{
       sceneNumber: string;
       episode?: string;
+      pages?: number | string;
       timeSlot: string;
       location: string;
       cast: string[];
@@ -903,6 +904,7 @@ Hãy trích xuất chính xác:
 - Danh sách từng phân đoạn quay trong ngày theo đúng thứ tự trên ảnh lịch:
   - sceneNumber: CHỈ ghi số phân đoạn (VD: "1", "4.a", "tập4pd5.a"). TUYỆT ĐỐI KHÔNG ghi tên địa điểm/bối cảnh vào trường này.
   - episode: Số tập (chỉ ghi số, không rõ thì "")
+  - pages: số trang quay, lấy ở cột "Lượng" (hoặc "TR"), KHÔNG lấy cột số thứ tự trang "Trang"; không có thì 0
   - timeSlot: Khung giờ quay (nếu có)
   - location: Bối cảnh / địa điểm
   - cast: Danh sách diễn viên/nhân vật tham gia trong phân đoạn đó
@@ -928,7 +930,7 @@ Trả về JSON theo schema:
       "alertMessage": "Cảnh báo: Phân đoạn cần nhiều mic hoặc có mưa/nước...",
       "aiDailySummary": "Tóm tắt ngày quay...",
       "entries": [
-        { "sceneNumber": "1", "episode": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
+        { "sceneNumber": "1", "episode": "1", "pages": 0, "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
       ]
     }
   ]
@@ -961,6 +963,7 @@ Với MỖI NGÀY QUAY, hãy trích xuất:
 - alertMessage (cảnh báo nếu ngày đó đông diễn viên, cần >= ${highMicThreshold} mic, hoặc có cảnh mưa/nước/không mặc áo)
 - aiDailySummary (tóm tắt các phân đoạn quay trong ngày + lưu ý âm thanh chính)
 - notes của entry: nếu lịch ghi hoặc kịch bản đối chiếu cho thấy cảnh MƯA, tạt/đổ nước, diễn viên không mặc áo thì ghi rõ đúng các chữ đó.
+- Mỗi entry có "pages": số trang quay ở cột "Lượng" (hoặc "TR"), không lấy cột "Trang" nếu đã có "Lượng"; không có thì 0.
 - Mỗi entry phải có "episode": số tập lấy đúng từ cột "Tập" của dòng đó (chỉ ghi số, vd "33"; không rõ thì ""). Một ô ghi nhiều phân đoạn (17+18) thì giữ nguyên.
 - entries: từng phân đoạn (sceneNumber - CHỈ ghi số/mã phân đoạn, KHÔNG ghi địa điểm; timeSlot; location; cast; castCount; estimatedMics; notes)
 
@@ -983,7 +986,7 @@ Trả về JSON theo schema:
       "alertMessage": "...",
       "aiDailySummary": "...",
       "entries": [
-        { "sceneNumber": "1", "episode": "1", "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
+        { "sceneNumber": "1", "episode": "1", "pages": 0, "timeSlot": "", "location": "", "cast": [], "castCount": 0, "estimatedMics": 0, "notes": "" }
       ]
     }
   ]
@@ -1010,6 +1013,7 @@ function mapScheduleDays(
       return {
         sceneNumber: cleanSceneNumber(e.sceneNumber, String(eIdx + 1)),
         episode: String(e.episode ?? '').replace(/\.0$/, ''),
+        pages: Number(String(e.pages ?? '').replace(',', '.')) || 0,
         timeSlot: e.timeSlot || '',
         location: e.location || '',
         cast,

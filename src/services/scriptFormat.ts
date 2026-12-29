@@ -128,3 +128,11 @@ export function attachFormat(scenes: Scene[], lines: ScriptLine[]): Scene[] {
     return { ...scene, scriptLines };
   });
 }
+
+/** Số trang mà Word đã lưu trong file .docx */
+export async function readDocxPageCount(file: File): Promise<number> {
+  if (!/\.docx$/i.test(file.name)) return 0;
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const xml = await zip.file('docProps/app.xml')?.async('string');
+  return Number(xml?.match(/<Pages>(\d+)<\/Pages>/)?.[1] ?? 0);
+}
