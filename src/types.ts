@@ -87,6 +87,8 @@ export interface ScheduleSceneEntry {
 }
 
 export interface ScheduleTable {
+  /** Ngày ghi sai trong tiêu đề Excel, đã được sửa theo tên sheet */
+  wrongDate?: string;
   title: string;
   header: string[];
   rows: string[][];
