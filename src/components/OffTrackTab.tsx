@@ -23,8 +23,6 @@ interface OffTrackTabProps {
   onDeleteRule: (rule: string) => void;
   onReviseScenes: (scenes: Scene[], items: OffTrackItem[], instruction: string) => Promise<{ changes: BulkChange[]; rule: string }>;
   onApplyBulk: (projectId: string, changes: BulkChange[], rule: string) => void;
-  canUndoAi: boolean;
-  onUndoAi: () => void;
 }
 
 const TYPE_META: Record<OffTrackType, { label: string; color: string; icon: React.ReactNode }> = {
@@ -72,8 +70,6 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
   onDeleteRule,
   onReviseScenes,
   onApplyBulk,
-  canUndoAi,
-  onUndoAi,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | OffTrackStatus>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | OffTrackType>('all');
@@ -152,11 +148,6 @@ export const OffTrackTab: React.FC<OffTrackTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
-      {canUndoAi && (
-        <button onClick={onUndoAi} className="w-full rounded-lg py-2 text-xs font-semibold border border-amber-500 text-amber-300">
-          Hoàn tác lần AI sửa vừa rồi
-        </button>
-      )}
       <BulkFix
         projects={sortedProjects}
         offTracks={offTracks}

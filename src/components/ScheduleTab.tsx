@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   Image as ImageIcon,
@@ -11,7 +11,7 @@ import {
   Radio,
   Trash2,
 } from 'lucide-react';
-import type { AppSettings, OffTrackItem, ScheduleDay, ScriptProject, Scene } from '../types';
+import type { AppSettings, OffTrackItem, ScheduleDay, ScriptProject, Scene, ShotRecord } from '../types';
 import { extractExcelScheduleText, fileToBase64 } from '../services/fileParsers';
 import {
   analyzeExcelScheduleWithGemini,
@@ -22,11 +22,15 @@ import { ScheduleSearch } from './ScheduleSearch';
 import { askScheduleWithGemini } from '../services/geminiService';
 import { dayRisks, findScene } from '../services/scheduleInfo';
 import { ScriptView } from './ScriptView';
+import { DaySchedule, ShotControl } from './DayBoard';
+import { dateKey, dayFromTable, readExcelTables, shootingTotals, sortDays, todayKey } from '../services/shooting';
 
 interface ScheduleTabProps {
   projects: ScriptProject[];
   onUpdateScene: (projectId: string, sceneId: string, patch: Partial<Scene>) => void;
   onLoadFormat: (projectId: string, file: File) => Promise<void>;
+  shotDays: ShotRecord[];
+  onShotChange: (record: ShotRecord) => void;
   schedules: ScheduleDay[];
   activeProject: ScriptProject | null;
   offTracks: OffTrackItem[];
@@ -38,10 +42,24 @@ interface ScheduleTabProps {
   onOpenSettings: () => void;
 }
 
+/** Thu nhỏ ảnh lịch để lưu trong app */
+async function shrinkImage(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
 export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   projects,
   onUpdateScene,
   onLoadFormat,
+  shotDays,
+  onShotChange,
   schedules,
   activeProject,
   offTracks,
@@ -67,7 +85,41 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   };
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const activeDay = schedules.find((s) => s.id === selectedDayId) || schedules[0] || null;
+  // Xếp ngày từ trái qua phải; mở sẵn hôm nay hoặc ngày quay gần nhất sắp tới
+  const days = sortDays(schedules);
+  const activeDay =
+    days.find((s) => s.id === selectedDayId) ||
+    days.find((s) => dateKey(s.dateLabel) >= todayKey()) ||
+    days[days.length - 1] ||
+    null;
+  useEffect(() => {
+    document.getElementById('ngay-dang-chon')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [activeDay?.id]);
+
+  const totals = shootingTotals(shotDays);
+  // Ngày đã qua gần nhất mà bạn chưa trả lời
+  const waiting = [...shotDays].filter((r) => !r.confirmed).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const waitingDay = waiting && days.find((d) => dateKey(d.dateLabel) === waiting.date);
+
+  /** Gắn bảng lịch nguyên bản vào từng ngày, không dùng AI */
+  const handleTableUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    try {
+      const tables = await readExcelTables(file);
+      if (!tables.size) throw new Error('Không tìm thấy bảng lịch có cột PĐ và ngày trong file.');
+      onAddSchedules(
+        [...tables].map(([key, table]) => {
+          const old = schedules.find((d) => dateKey(d.dateLabel) === key);
+          return old ? { ...old, table, image: undefined } : dayFromTable(key, table);
+        })
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không đọc được file Excel.');
+    }
+  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -91,7 +143,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         activeProject,
         settings.highMicThreshold
       );
-      onAddSchedules(days);
+      const image = await shrinkImage(file).catch(() => undefined);
+      onAddSchedules(days.map((d) => ({ ...d, image })));
       if (days[0]) setSelectedDayId(days[0].id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi đọc ảnh lịch quay.');
@@ -121,8 +174,10 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         activeProject,
         settings.highMicThreshold
       );
-      onAddSchedules(days);
-      if (days[0]) setSelectedDayId(days[0].id);
+      const tables = await readExcelTables(file);
+      const merged = days.map((d) => ({ ...d, table: tables.get(dateKey(d.dateLabel)) }));
+      onAddSchedules(merged);
+      if (merged[0]) setSelectedDayId(merged[0].id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi đọc file Excel lịch quay.');
     } finally {
@@ -202,6 +257,25 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         )}
       </div>
 
+      <label className="block text-center rounded-xl border border-emerald-600 text-emerald-300 py-2.5 text-xs font-semibold">
+        Nạp bảng lịch từ Excel (không tốn lượt AI)
+        <input type="file" accept=".xlsx,.xls" className="hidden" onChange={handleTableUpload} />
+      </label>
+
+      <div className="rounded-xl bg-emerald-950/50 border border-emerald-700 p-3 text-center">
+        <p className="text-base font-bold text-emerald-300">
+          Đã quay {totals.days} ngày · {totals.pages} trang
+        </p>
+      </div>
+      {waiting && waitingDay && (
+        <ShotControl
+          day={waitingDay}
+          record={waiting}
+          onChange={onShotChange}
+          question={`Ngày ${waitingDay.dateLabel} bạn đã quay đủ chưa? Còn thiếu PĐ nào không?`}
+        />
+      )}
+
       {/* Xóa toàn bộ lịch quay */}
       {schedules.length > 0 && (
         <div className="flex justify-end">
@@ -224,11 +298,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
       {/* Day selector pills */}
       {schedules.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {schedules.map((day) => {
+          {days.map((day) => {
             const isSelected = day.id === activeDay?.id;
             return (
               <button
                 key={day.id}
+                id={isSelected ? 'ngay-dang-chon' : undefined}
                 onClick={() => setSelectedDayId(day.id)}
                 className={`shrink-0 rounded-xl px-3 py-2 text-xs font-medium border transition flex items-center gap-1.5 ${
                   isSelected
@@ -264,6 +339,14 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
               </p>
             ))}
           </div>
+
+          <DaySchedule day={activeDay} />
+          <ShotControl
+            key={activeDay.id}
+            day={activeDay}
+            record={shotDays.find((r) => r.date === dateKey(activeDay.dateLabel))}
+            onChange={onShotChange}
+          />
 
           {/* High Mic Alert Banner */}
           {activeDay.highMicAlert && (
