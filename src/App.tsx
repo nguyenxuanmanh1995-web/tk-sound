@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Calendar, FileText, Radio, Clapperboard, Settings, Headphones, WifiOff, Loader2 } from 'lucide-react';
-import type { BulkChange, OffRevision, Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote } from './types';
+import type { BulkChange, OffRevision, Scene, AppDataState, AppSettings, OffTrackItem, OffTrackStatus, ScheduleDay, ScriptProject, TakeNote, ShotRecord } from './types';
 import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
+import { dateKey, refreshShotDays, sortDays } from './services/shooting';
+import { PagesProgress } from './components/PagesProgress';
 import { enableNotifications, syncNotifications } from './services/notifications';
-import { attachFormat, compareScripts, lineKey, readDocxFormat } from './services/scriptFormat';
+import { attachFormat, compareScripts, lineKey, readDocxFormat, readDocxPageCount } from './services/scriptFormat';
 import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
 import { ScriptTab } from './components/ScriptTab';
@@ -74,7 +76,49 @@ export function App() {
 
   const pendingOffCount = state.offTracks.filter((o) => o.status === 'pending').length;
 
+  // Hoàn tác tối đa 3 lần cho mọi thao tác trên đoạn OFF và kịch bản
+  const [history, setHistory] = useState<Array<Pick<AppDataState, 'offTracks' | 'projects' | 'learnedRules'>>>([]);
+  const remember = () => {
+    const snapshot = { offTracks: state.offTracks, projects: state.projects, learnedRules: state.learnedRules };
+    setHistory((h) => [...h.slice(-2), snapshot]);
+  };
+  const handleUndo = () => {
+    const last = history[history.length - 1];
+    if (!last) return;
+    setState((prev) => ({
+      ...prev,
+      offTracks: last.offTracks,
+      learnedRules: last.learnedRules,
+      projects: prev.projects.map((p) => {
+        const old = last.projects.find((x) => x.id === p.id);
+        return old ? { ...p, scenes: old.scenes } : p;
+      }),
+    }));
+    setHistory(history.slice(0, -1));
+  };
+
+  const handleShotChange = (record: ShotRecord) => {
+    setState((prev) => ({
+      ...prev,
+      shotDays: [...(prev.shotDays ?? []).filter((r) => r.date !== record.date), record],
+    }));
+  };
+
+  // Ngày đã qua được ghi vào sổ ngày quay (mặc định quay đủ)
+  useEffect(() => {
+    if (!loaded) return;
+    const refresh = () =>
+      setState((prev) => {
+        const shotDays = refreshShotDays(prev.shotDays, prev.schedules);
+        return shotDays === prev.shotDays ? prev : { ...prev, shotDays };
+      });
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [loaded, state.schedules]);
+
   const handleAddProject = (project: ScriptProject, newOffTracks: OffTrackItem[]) => {
+    setHistory([]);
     setState((prev) => ({
       ...prev,
       projects: [project, ...prev.projects],
@@ -85,6 +129,7 @@ export function App() {
 
   /** Thay kịch bản cũ bằng bản sửa, giữ ảnh, trạng thái thu và mục tự thêm */
   const handleReplaceProject = (oldId: string, project: ScriptProject, newOffTracks: OffTrackItem[]) => {
+    setHistory([]);
     setState((prev) => {
       const old = prev.projects.find((p) => p.id === oldId);
       if (!old) return prev;
@@ -190,6 +235,7 @@ export function App() {
           if (/\.docx$/i.test(file.name)) {
             try {
               project.scenes = attachFormat(project.scenes, await readDocxFormat(file));
+              project.pageCount = await readDocxPageCount(file);
             } catch {
               // Không lấy được định dạng thì vẫn hiển thị theo bố cục đoán
             }
@@ -258,6 +304,7 @@ export function App() {
   };
 
   const handleDeleteProject = (id: string) => {
+    setHistory([]);
     setState((prev) => {
       const nextProjects = prev.projects.filter((p) => p.id !== id);
       return {
@@ -271,9 +318,10 @@ export function App() {
   };
 
   const handleAddSchedules = (days: ScheduleDay[]) => {
+    const replaced = new Set(days.map((d) => dateKey(d.dateLabel)).filter(Boolean));
     setState((prev) => ({
       ...prev,
-      schedules: [...days, ...prev.schedules],
+      schedules: sortDays([...days, ...prev.schedules.filter((d) => !replaced.has(dateKey(d.dateLabel)))]),
     }));
   };
 
@@ -289,6 +337,7 @@ export function App() {
   };
 
   const handleAddOffTrack = (item: OffTrackItem) => {
+    remember();
     setState((prev) => ({
       ...prev,
       offTracks: [item, ...prev.offTracks],
@@ -296,6 +345,7 @@ export function App() {
   };
 
   const handleUpdateScene = (projectId: string, sceneId: string, patch: Partial<Scene>) => {
+    remember();
     setState((prev) => ({
       ...prev,
       projects: prev.projects.map((p) =>
@@ -332,7 +382,7 @@ export function App() {
     );
 
   const handleApplyRevision = (id: string, revision: OffRevision, rule: string) => {
-    rememberUndo([id], [], rule);
+    remember();
     setState((prev) => {
       const { remove, character, type, lineOrDescription, note } = revision;
       const fields = { character, type, lineOrDescription, note };
@@ -347,35 +397,6 @@ export function App() {
     });
   };
 
-  // Ghi nhớ trạng thái trước lần AI sửa gần nhất để hoàn tác
-  const [aiUndo, setAiUndo] = useState<{ before: OffTrackItem[]; addedIds: string[]; addedRule: string } | null>(null);
-
-  const rememberUndo = (ids: string[], addedIds: string[], rule: string) => {
-    setAiUndo({
-      before: state.offTracks.filter((o) => ids.includes(o.id)),
-      addedIds,
-      addedRule: rule && !(state.learnedRules ?? []).includes(rule) ? rule : '',
-    });
-  };
-
-  const handleUndoAi = () => {
-    if (!aiUndo) return;
-    setState((prev) => {
-      let offTracks = prev.offTracks.filter((o) => !aiUndo.addedIds.includes(o.id));
-      for (const old of aiUndo.before) {
-        offTracks = offTracks.some((o) => o.id === old.id)
-          ? offTracks.map((o) =>
-              o.id === old.id
-                ? { ...o, character: old.character, type: old.type, lineOrDescription: old.lineOrDescription, note: old.note }
-                : o
-            )
-          : [...offTracks, old];
-      }
-      return { ...prev, offTracks, learnedRules: (prev.learnedRules ?? []).filter((r) => r !== aiUndo.addedRule) };
-    });
-    setAiUndo(null);
-  };
-
   const handleReviseScenes = (scenes: Scene[], items: OffTrackItem[], instruction: string) =>
     reviseScenesWithGemini(
       state.settings.geminiApiKey,
@@ -388,11 +409,7 @@ export function App() {
 
   const handleApplyBulk = (projectId: string, changes: BulkChange[], rule: string) => {
     const now = Date.now();
-    rememberUndo(
-      changes.filter((c) => c.action === 'update' || c.action === 'delete').map((c) => c.id),
-      changes.flatMap((c, i) => (c.action === 'add' ? [`${projectId}_off_ai_${now}_${i}`] : [])),
-      rule
-    );
+    remember();
     setState((prev) => {
       let offTracks = prev.offTracks;
       changes.forEach((change, index) => {
@@ -417,10 +434,12 @@ export function App() {
   };
 
   const handleDeleteRule = (rule: string) => {
+    remember();
     setState((prev) => ({ ...prev, learnedRules: (prev.learnedRules ?? []).filter((r) => r !== rule) }));
   };
 
   const handleAddPhoto = (id: string, photo: string) => {
+    remember();
     setState((prev) => ({
       ...prev,
       offTracks: prev.offTracks.map((o) => (o.id === id ? { ...o, photos: [...(o.photos ?? []), photo] } : o)),
@@ -428,6 +447,7 @@ export function App() {
   };
 
   const handleRemovePhoto = (id: string, index: number) => {
+    remember();
     setState((prev) => ({
       ...prev,
       offTracks: prev.offTracks.map((o) =>
@@ -437,6 +457,7 @@ export function App() {
   };
 
   const handleUpdateOffStatus = (id: string, status: OffTrackStatus) => {
+    remember();
     setState((prev) => ({
       ...prev,
       offTracks: prev.offTracks.map((o) => (o.id === id ? { ...o, status } : o)),
@@ -444,6 +465,7 @@ export function App() {
   };
 
   const handleDeleteOffTrack = (id: string) => {
+    remember();
     setState((prev) => ({
       ...prev,
       offTracks: prev.offTracks.filter((o) => o.id !== id),
@@ -469,6 +491,7 @@ export function App() {
   };
 
   const handleClearAllData = () => {
+    setHistory([]);
     setState((prev) => ({
       ...INITIAL_STATE,
       settings: prev.settings,
@@ -527,6 +550,8 @@ export function App() {
             projects={state.projects}
             onUpdateScene={handleUpdateScene}
             onLoadFormat={handleLoadFormat}
+            shotDays={state.shotDays ?? []}
+            onShotChange={handleShotChange}
             schedules={state.schedules}
             activeProject={activeProject}
             offTracks={state.offTracks}
@@ -572,8 +597,6 @@ export function App() {
             onDeleteRule={handleDeleteRule}
             onReviseScenes={handleReviseScenes}
             onApplyBulk={handleApplyBulk}
-            canUndoAi={aiUndo !== null}
-            onUndoAi={handleUndoAi}
             onRemovePhoto={handleRemovePhoto}
             onDeleteOffTrack={handleDeleteOffTrack}
           />
@@ -582,18 +605,23 @@ export function App() {
         {activeTab === 'takes' && (
           <TakeNotesTab
             projects={state.projects}
-            onAddSpecialOff={(item) => setState((prev) => ({ ...prev, offTracks: [item, ...prev.offTracks] }))}
-            onToggleSpecialOff={(id) =>
+            onAddSpecialOff={(item) => {
+              remember();
+              setState((prev) => ({ ...prev, offTracks: [item, ...prev.offTracks] }));
+            }}
+            onToggleSpecialOff={(id) => {
+              remember();
               setState((prev) => ({
                 ...prev,
                 offTracks: prev.offTracks.map((o) =>
                   o.id === id ? { ...o, status: o.status === 'recorded_on_set' ? 'pending' : 'recorded_on_set' } : o
                 ),
-              }))
-            }
-            onDeleteSpecialOff={(id) =>
-              setState((prev) => ({ ...prev, offTracks: prev.offTracks.filter((o) => o.id !== id) }))
-            }
+              }));
+            }}
+            onDeleteSpecialOff={(id) => {
+              remember();
+              setState((prev) => ({ ...prev, offTracks: prev.offTracks.filter((o) => o.id !== id) }));
+            }}
             takeNotes={state.takeNotes}
             offTracks={state.offTracks}
             activeProjectId={state.activeProjectId}
@@ -605,22 +633,43 @@ export function App() {
         )}
 
         {activeTab === 'settings' && (
-          <SettingsTab
-            onEnableNotifications={() => enableNotifications(state)}
-            settings={state.settings}
-            fullState={state}
-            onUpdateSettings={handleUpdateSettings}
-            onRestoreState={(nextState) => setState(nextState)}
-            onClearAllData={handleClearAllData}
-            stats={{
-              projects: state.projects.length,
-              schedules: state.schedules.length,
-              offTracks: state.offTracks.length,
-              takeNotes: state.takeNotes.length,
-            }}
-          />
+          <div className="space-y-4">
+            <PagesProgress
+              projects={state.projects}
+              records={state.shotDays ?? []}
+              onSetPages={(id, pageCount) =>
+                setState((prev) => ({
+                  ...prev,
+                  projects: prev.projects.map((p) => (p.id === id ? { ...p, pageCount } : p)),
+                }))
+              }
+            />
+            <SettingsTab
+              onEnableNotifications={() => enableNotifications(state)}
+              settings={state.settings}
+              fullState={state}
+              onUpdateSettings={handleUpdateSettings}
+              onRestoreState={(nextState) => setState(nextState)}
+              onClearAllData={handleClearAllData}
+              stats={{
+                projects: state.projects.length,
+                schedules: state.schedules.length,
+                offTracks: state.offTracks.length,
+                takeNotes: state.takeNotes.length,
+              }}
+            />
+          </div>
         )}
       </main>
+
+      {history.length > 0 && (
+        <button
+          onClick={handleUndo}
+          className="fixed bottom-24 right-3 z-40 rounded-full bg-amber-500 text-slate-950 font-bold text-xs px-4 py-3 shadow-lg"
+        >
+          Hoàn tác ({history.length})
+        </button>
+      )}
 
       {/* Bottom Navigation Bar */}
       <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto z-30 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-2 pt-1.5 pb-safe">

@@ -60,6 +60,8 @@ export interface Scene {
 }
 
 export interface ScriptProject {
+  /** Số trang của file Word */
+  pageCount?: number;
   id: string;
   title: string;
   episodeName: string;
@@ -74,6 +76,8 @@ export interface ScriptProject {
 export interface ScheduleSceneEntry {
   sceneNumber: string;
   episode?: string;
+  /** Số trang quay (cột Lượng) */
+  pages?: number;
   timeSlot: string;
   location: string;
   cast: string[];
@@ -82,7 +86,25 @@ export interface ScheduleSceneEntry {
   notes: string;
 }
 
+export interface ScheduleTable {
+  title: string;
+  header: string[];
+  rows: string[][];
+}
+
+export interface ShotRecord {
+  date: string; // yyyy-mm-dd
+  status: 'shot' | 'off';
+  missed: string[];
+  pages: number;
+  confirmed: boolean;
+}
+
 export interface ScheduleDay {
+  /** Bảng lịch nguyên bản từ Excel */
+  table?: ScheduleTable;
+  /** Ảnh lịch ngày đã tải lên */
+  image?: string;
   id: string;
   projectId: string;
   dateLabel: string;
@@ -137,6 +159,7 @@ export interface BulkChange {
 }
 
 export interface AppDataState {
+  shotDays?: ShotRecord[];
   /** Quy tắc người dùng đã dạy AI */
   learnedRules?: string[];
   projects: ScriptProject[];
