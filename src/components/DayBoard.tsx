@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { ScheduleDay, ShotRecord } from '../types';
-import { dateKey, pagesShot, round1, scenesOfDay, showDate, todayKey } from '../services/shooting';
+import { dateKey, pagesShot, round1, scenesOfDay, showDate, toNumber, todayKey } from '../services/shooting';
 
 /** Lịch cả ngày: bảng giống file Excel, hoặc ảnh lịch đã tải lên */
 export const DaySchedule: React.FC<{ day: ScheduleDay }> = ({ day }) => {
@@ -115,6 +115,42 @@ export const ShotControl: React.FC<ShotControlProps> = ({ day, record, onChange,
         </div>
       )}
       {record?.status === 'shot' && <p className="text-xs text-emerald-300">Ngày này quay được {record.pages} trang.</p>}
+    </div>
+  );
+};
+
+/** Tổng số trang theo lịch của 1 ngày; lịch từ ảnh thì sửa được nếu AI đọc sai */
+export const DayPages: React.FC<{ day: ScheduleDay; onSave: (day: ScheduleDay) => void }> = ({ day, onSave }) => {
+  const scenes = scenesOfDay(day);
+  const total = round1(scenes.reduce((sum, s) => sum + s.pages, 0));
+  return (
+    <div className="rounded-2xl border-2 border-emerald-600 bg-emerald-950/40 p-3.5 space-y-2">
+      <p className="text-base font-bold text-emerald-300">
+        {total ? `Lịch ngày này: ${total} trang` : 'Chưa có số trang của ngày này. Hãy tải lại ảnh lịch.'}
+      </p>
+      <details className="text-xs text-slate-200">
+        <summary>Số trang từng phân đoạn</summary>
+        {scenes.map((scene, i) => (
+          <label key={`${scene.key}_${i}_${scene.pages}`} className="flex items-center justify-between gap-2 mt-2">
+            {scene.label}
+            {day.table ? (
+              <span>{scene.pages} trang</span>
+            ) : (
+              <input
+                inputMode="decimal"
+                defaultValue={String(scene.pages).replace('.', ',')}
+                onBlur={(e) => {
+                  const pages = toNumber(e.target.value);
+                  if (pages !== scene.pages) {
+                    onSave({ ...day, entries: day.entries.map((entry, j) => (j === i ? { ...entry, pages } : entry)) });
+                  }
+                }}
+                className="w-20 rounded-lg bg-slate-950 border border-slate-700 p-1.5 text-slate-100"
+              />
+            )}
+          </label>
+        ))}
+      </details>
     </div>
   );
 };

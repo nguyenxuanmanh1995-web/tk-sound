@@ -22,8 +22,8 @@ import { ScheduleSearch } from './ScheduleSearch';
 import { askScheduleWithGemini } from '../services/geminiService';
 import { dayRisks, findScene } from '../services/scheduleInfo';
 import { ScriptView } from './ScriptView';
-import { DaySchedule, ShotControl } from './DayBoard';
-import { dateKey, dayFromTable, readExcelTables, shootingTotals, sortDays, todayKey } from '../services/shooting';
+import { DayPages, DaySchedule, ShotControl } from './DayBoard';
+import { compareDays, showDate, dateKey, dayFromTable, readExcelTables, shootingTotals, sortDays, todayKey } from '../services/shooting';
 
 interface ScheduleTabProps {
   projects: ScriptProject[];
@@ -79,6 +79,8 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const [openScript, setOpenScript] = useState('');
 
   const showScene = (dayId: string, sceneKeyText: string) => {
+    const found = schedules.find((d) => d.id === dayId);
+    if (found) setView(dateKey(found.dateLabel) >= todayKey() ? 'next' : 'done');
     setSelectedDayId(dayId);
     setFocusScene(sceneKeyText);
     setTimeout(() => document.getElementById('pd-dang-tim')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
@@ -87,10 +89,12 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   // Xếp ngày từ trái qua phải; mở sẵn hôm nay hoặc ngày quay gần nhất sắp tới
   const days = sortDays(schedules);
+  // Hai tab: sắp quay (từ hôm nay) và đã quay (ngày đã qua)
+  const [view, setView] = useState<'next' | 'done'>('next');
+  const visibleDays = days.filter((d) => (dateKey(d.dateLabel) >= todayKey()) === (view === 'next'));
   const activeDay =
-    days.find((s) => s.id === selectedDayId) ||
-    days.find((s) => dateKey(s.dateLabel) >= todayKey()) ||
-    days[days.length - 1] ||
+    visibleDays.find((s) => s.id === selectedDayId) ||
+    (view === 'next' ? visibleDays[0] : visibleDays[visibleDays.length - 1]) ||
     null;
   useEffect(() => {
     document.getElementById('ngay-dang-chon')?.scrollIntoView({ inline: 'center', block: 'nearest' });
@@ -110,12 +114,24 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
     try {
       const tables = await readExcelTables(file);
       if (!tables.size) throw new Error('Không tìm thấy bảng lịch có cột PĐ và ngày trong file.');
-      onAddSchedules(
-        [...tables].map(([key, table]) => {
-          const old = schedules.find((d) => dateKey(d.dateLabel) === key);
-          return old ? { ...old, table, image: undefined } : dayFromTable(key, table);
-        })
-      );
+      const next = [...tables].map(([key, table]) => {
+        const old = schedules.find((d) => dateKey(d.dateLabel) === key);
+        if (old) return old.image ? old : { ...old, table };
+        // Ngày từng bị ghi sai trong Excel: xóa bản sai, giữ lại ghi chú
+        const wrong = table.wrongDate ? schedules.find((d) => dateKey(d.dateLabel) === table.wrongDate) : undefined;
+        if (!wrong) return dayFromTable(key, table);
+        onDeleteSchedule(wrong.id);
+        return { ...wrong, id: `${wrong.id}_fix`, dateLabel: showDate(key), dayTitle: table.title, table };
+      });
+      onAddSchedules(next);
+      const fixed = [...tables].filter(([, table]) => table.wrongDate);
+      if (fixed.length) {
+        window.alert(
+          `File Excel ghi sai ngày, app đã sửa: ${fixed
+            .map(([key, table]) => `${showDate(table.wrongDate!)} → ${showDate(key)}`)
+            .join(', ')}`
+        );
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không đọc được file Excel.');
     }
@@ -144,7 +160,22 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         settings.highMicThreshold
       );
       const image = await shrinkImage(file).catch(() => undefined);
-      onAddSchedules(days.map((d) => ({ ...d, image })));
+      // Đối chiếu với lịch đang có; khác thì hỏi trước khi sửa theo ảnh
+      const checked = days.map((d) => {
+        const next = { ...d, image };
+        const old = schedules.find((s) => dateKey(s.dateLabel) === dateKey(d.dateLabel));
+        if (!old) return next;
+        const changes = compareDays(old, next);
+        if (!changes.length) {
+          window.alert(`Ngày ${d.dateLabel}: ảnh khớp với lịch đang có.`);
+          return { ...old, image };
+        }
+        const accept = window.confirm(
+          `Ngày ${d.dateLabel}, ảnh khác lịch đang có:\n${changes.join('\n')}\n\nOK = sửa theo ảnh. Hủy = giữ lịch cũ.`
+        );
+        return accept ? next : { ...old, image };
+      });
+      onAddSchedules(checked);
       if (days[0]) setSelectedDayId(days[0].id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi đọc ảnh lịch quay.');
@@ -175,7 +206,11 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         settings.highMicThreshold
       );
       const tables = await readExcelTables(file);
-      const merged = days.map((d) => ({ ...d, table: tables.get(dateKey(d.dateLabel)) }));
+      const merged = days.map((d) => {
+        const fix = [...tables].find(([, table]) => table.wrongDate === dateKey(d.dateLabel));
+        const day = fix ? { ...d, dateLabel: showDate(fix[0]), dayTitle: fix[1].title } : d;
+        return { ...day, table: tables.get(dateKey(day.dateLabel)) };
+      });
       onAddSchedules(merged);
       if (merged[0]) setSelectedDayId(merged[0].id);
     } catch (err) {
@@ -187,6 +222,23 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
+      <div className="rounded-xl bg-emerald-950/50 border border-emerald-700 p-3 text-center">
+        <p className="text-base font-bold text-emerald-300">
+          Đã quay {totals.days} ngày · {totals.pages} trang
+        </p>
+      </div>
+      {waiting && waitingDay && (
+        <ShotControl
+          day={waitingDay}
+          record={waiting}
+          onChange={onShotChange}
+          question={`Ngày ${waitingDay.dateLabel} bạn đã quay đủ chưa? Còn thiếu PĐ nào không?`}
+        />
+      )}
+
+      <details className="rounded-xl border border-slate-700 p-2">
+        <summary className="text-sm font-semibold text-slate-200 py-1 px-1">Nạp lịch và tìm kiếm</summary>
+        <div className="space-y-3 mt-3">
       {/* Upload Action Buttons */}
       <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -262,19 +314,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         <input type="file" accept=".xlsx,.xls" className="hidden" onChange={handleTableUpload} />
       </label>
 
-      <div className="rounded-xl bg-emerald-950/50 border border-emerald-700 p-3 text-center">
-        <p className="text-base font-bold text-emerald-300">
-          Đã quay {totals.days} ngày · {totals.pages} trang
-        </p>
-      </div>
-      {waiting && waitingDay && (
-        <ShotControl
-          day={waitingDay}
-          record={waiting}
-          onChange={onShotChange}
-          question={`Ngày ${waitingDay.dateLabel} bạn đã quay đủ chưa? Còn thiếu PĐ nào không?`}
-        />
-      )}
+      {/* Active Schedule Day Details */}
+      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={showScene}
+          onAsk={(question) => askScheduleWithGemini(settings.geminiApiKey, settings.modelName, days, question)} />}
 
       {/* Xóa toàn bộ lịch quay */}
       {schedules.length > 0 && (
@@ -295,10 +337,42 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         </div>
       )}
 
+        </div>
+      </details>
+
+      <div className="grid grid-cols-2 gap-2">
+        {(['next', 'done'] as const).map((key) => (
+          <button
+            key={key}
+            onClick={() => {
+              setView(key);
+              setSelectedDayId(null);
+            }}
+            className={`rounded-xl py-2.5 text-sm font-semibold border ${
+              view === key ? 'bg-amber-500 border-amber-500 text-slate-950' : 'border-slate-700 text-slate-300'
+            }`}
+          >
+            {key === 'next' ? 'Sắp quay' : 'Đã quay'}
+          </button>
+        ))}
+      </div>
+      {view === 'done' && (
+        <div className="rounded-xl border border-slate-700 p-3 space-y-1 text-xs text-slate-300">
+          {[...shotDays]
+            .filter((r) => r.status === 'shot')
+            .sort((a, b) => a.date.localeCompare(b.date))
+            .map((r) => (
+              <p key={r.date}>
+                {showDate(r.date)}: {r.pages ? `${r.pages} trang` : 'chưa có số trang (tải ảnh lịch ngày này)'}
+              </p>
+            ))}
+        </div>
+      )}
+
       {/* Day selector pills */}
       {schedules.length > 0 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {days.map((day) => {
+          {visibleDays.map((day) => {
             const isSelected = day.id === activeDay?.id;
             return (
               <button
@@ -324,10 +398,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         </div>
       )}
 
-      {/* Active Schedule Day Details */}
-      {schedules.length > 0 && <ScheduleSearch schedules={schedules} onSelectDay={showScene}
-          onAsk={(question) => askScheduleWithGemini(settings.geminiApiKey, settings.modelName, schedules, question)} />}
-
       {activeDay ? (
         <div className="space-y-3">
           {/* Đọc lướt: số mic và rủi ro ngay đầu ngày */}
@@ -340,6 +410,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
             ))}
           </div>
 
+          <DayPages key={`pages_${activeDay.id}`} day={activeDay} onSave={(day) => onAddSchedules([day])} />
           <DaySchedule day={activeDay} />
           <ShotControl
             key={activeDay.id}
@@ -550,7 +621,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
         <div className="rounded-2xl bg-slate-900/50 border border-dashed border-slate-800 p-8 text-center text-slate-400 text-xs space-y-2">
           <Calendar className="w-8 h-8 mx-auto text-slate-600" />
           <p>
-            Chưa có lịch quay nào. Hãy gửi ảnh lịch quay hôm nay hoặc file Excel lịch 10 ngày lên để app tóm tắt cho bạn nhé.
+            Tab này chưa có lịch. Mở "Nạp lịch và tìm kiếm" phía trên để gửi file Excel hoặc ảnh lịch ngày.
           </p>
         </div>
       )}
