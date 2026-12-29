@@ -15,8 +15,30 @@ export function todayKey(offsetDays = 0): string {
 
 export const showDate = (key: string) => key.split('-').reverse().join('/');
 
+/** Thứ được tính từ ngày tháng, vì file Excel có thể ghi sai */
+export function fixWeekday(text: string, key: string): string {
+  if (!key) return text;
+  const [y, m, d] = key.split('-').map(Number);
+  const weekday = new Date(y, m - 1, d).getDay();
+  const name = weekday === 0 ? 'Chủ nhật' : `Thứ ${weekday + 1}`;
+  return text
+    .normalize('NFC')
+    .replace(/thứ\s*(\d|hai|ba|tư|năm|sáu|bảy)|chủ\s*nhật/i, (old) =>
+      old === old.toUpperCase() ? name.toUpperCase() : name
+    );
+}
+
 export const sortDays = (days: ScheduleDay[]) =>
-  [...days].sort((a, b) => dateKey(a.dateLabel).localeCompare(dateKey(b.dateLabel)));
+  days
+    .map((day) => {
+      const key = dateKey(day.dateLabel);
+      return {
+        ...day,
+        dayTitle: fixWeekday(day.dayTitle, key),
+        table: day.table && { ...day.table, title: fixWeekday(day.table.title, key) },
+      };
+    })
+    .sort((a, b) => dateKey(a.dateLabel).localeCompare(dateKey(b.dateLabel)));
 
 export const toNumber = (value: unknown) => Number(String(value ?? '').trim().replace(',', '.')) || 0;
 
@@ -46,8 +68,16 @@ export async function readExcelTables(file: File): Promise<Map<string, ScheduleT
     const headerAt = rows.findIndex((r) => r.some((c) => c.toLowerCase() === 'pđ'));
     if (headerAt < 0) continue;
     const title = rows.slice(0, headerAt).flat().find((c) => dateKey(c)) ?? '';
-    const key = dateKey(title);
-    if (!key) continue;
+    const titleKey = dateKey(title);
+    if (!titleKey) continue;
+    // Tên sheet "2.1" mà tiêu đề ghi 2/12: đúng ngày, sai tháng thì tin tên sheet
+    let key = titleKey;
+    const sheet = sheetName.trim().match(/^(\d{1,2})\.(\d{1,2})$/);
+    const [year, month, day] = titleKey.split('-').map(Number);
+    if (sheet && Number(sheet[1]) === day && Number(sheet[2]) !== month) {
+      const sheetMonth = Number(sheet[2]);
+      key = dateKey(`${day}/${sheetMonth}/${month === 12 && sheetMonth === 1 ? year + 1 : year}`);
+    }
     const header = rows[headerAt];
     const col = columns(header);
     const body = rows.slice(headerAt + 1).filter((r) => r[col.scene]);
@@ -55,7 +85,13 @@ export async function readExcelTables(file: File): Promise<Map<string, ScheduleT
     // Bỏ các cột trống hoàn toàn ở cuối bảng
     const width = Math.max(...[header, ...body].map((r) => r.reduce((last, c, i) => (c ? i + 1 : last), 0)));
     const cut = (r: string[]) => Array.from({ length: width }, (_, i) => r[i] ?? '');
-    tables.set(key, { title, header: cut(header), rows: body.map(cut) });
+    const fixed = key !== titleKey;
+    tables.set(key, {
+      title: fixed ? title.replace(/\d{1,2}[./-]\d{1,2}[./-]\d{4}/, showDate(key)) : title,
+      header: cut(header),
+      rows: body.map(cut),
+      wrongDate: fixed ? titleKey : undefined,
+    });
   }
   return tables;
 }
@@ -158,4 +194,20 @@ export function refreshShotDays(records: ShotRecord[] | undefined, schedules: Sc
     return { ...record, pages };
   });
   return changed ? all : (records as ShotRecord[]);
+}
+
+/** Liệt kê chỗ ảnh lịch mới khác lịch đang có (thường là từ Excel) */
+export function compareDays(before: ScheduleDay, after: ScheduleDay): string[] {
+  const norm = (d: ScheduleDay) =>
+    new Map(scenesOfDay(d).map((s) => [s.key.toLowerCase().replace(/\s+/g, ''), s]));
+  const a = norm(before);
+  const b = norm(after);
+  const changes: string[] = [];
+  for (const [key, scene] of b) {
+    const old = a.get(key);
+    if (!old) changes.push(`Thêm ${scene.label}`);
+    else if (round1(old.pages) !== round1(scene.pages)) changes.push(`${scene.label}: ${old.pages} → ${scene.pages} trang`);
+  }
+  for (const [key, scene] of a) if (!b.has(key)) changes.push(`Bỏ ${scene.label}`);
+  return changes;
 }
