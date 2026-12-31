@@ -2,8 +2,35 @@ import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import type { AppDataState, ScheduleDay } from '../types';
 import { dayRisks, matchScene } from './scheduleInfo';
+import { dateKey } from './shooting';
 
 const HOUR = 7;
+const ASK_TYPE = 'HOI_QUAY';
+
+/** Hai nút trả lời ngay trên thông báo */
+const registerButtons = () =>
+  LocalNotifications.registerActionTypes({
+    types: [
+      {
+        id: ASK_TYPE,
+        actions: [
+          { id: 'shot', title: 'Có quay' },
+          { id: 'off', title: 'Đoàn nghỉ' },
+        ],
+      },
+    ],
+  });
+
+/** Nhận câu trả lời khi bấm nút trên thông báo; trả về hàm ngừng nghe */
+export function listenShootAnswer(onAnswer: (date: string, status: 'shot' | 'off') => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  void registerButtons();
+  const handle = LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+    const date = event.notification.extra?.date;
+    if (date && (event.actionId === 'shot' || event.actionId === 'off')) onAnswer(date, event.actionId);
+  });
+  return () => void handle.then((h) => h.remove());
+}
 
 /** "24/12/2026" -> 7 giờ sáng ngày đó */
 function dayDate(label: string): Date | null {
@@ -89,9 +116,13 @@ function buildNotifications(state: AppDataState) {
       ]
         .filter(Boolean)
         .join('\n');
-      return body
-        ? [{ id: idOf(at), title: 'Tiền Kỳ Sound', body, largeBody: body, schedule: { at, allowWhileIdle: true } }]
-        : [];
+      if (!body) return [];
+      // Ngày có lịch quay thì hỏi luôn, kèm 2 nút trả lời
+      const ask = today
+        ? { actionTypeId: ASK_TYPE, extra: { date: dateKey(today.days[0].dateLabel) } }
+        : {};
+      const title = today ? 'Hôm nay có quay không?' : 'Tiền Kỳ Sound';
+      return [{ id: idOf(at), title, body, largeBody: body, schedule: { at, allowWhileIdle: true }, ...ask }];
     });
 }
 
@@ -120,12 +151,19 @@ export async function enableNotifications(state: AppDataState): Promise<string> 
   if (permission.display !== 'granted') {
     return 'Bạn chưa cho phép thông báo. Hãy bật trong Cài đặt điện thoại > Ứng dụng > Tiền Kỳ Sound > Thông báo.';
   }
+  await registerButtons();
   syncNotifications(state);
   await queue;
   const count = buildNotifications(state).length;
   await LocalNotifications.schedule({
     notifications: [
-      { id: 1, title: 'Tiền Kỳ Sound', body: 'Thông báo đã bật.', schedule: { at: new Date(Date.now() + 5000) } },
+      {
+        id: 1,
+        title: 'Thử: Hôm nay có quay không?',
+        body: 'Đây là thông báo thử, bấm nút không ghi gì cả.',
+        actionTypeId: ASK_TYPE,
+        schedule: { at: new Date(Date.now() + 5000) },
+      },
     ],
   });
   return `Đã bật. Có ${count} thông báo 7 giờ sáng đang chờ. Thông báo thử sẽ hiện sau vài giây.`;
