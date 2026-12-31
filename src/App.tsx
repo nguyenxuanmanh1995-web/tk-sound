@@ -5,7 +5,7 @@ import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
 import { dateKey, refreshShotDays, sortDays } from './services/shooting';
 import { PagesProgress } from './components/PagesProgress';
-import { enableNotifications, syncNotifications } from './services/notifications';
+import { enableNotifications, listenShootAnswer, syncNotifications } from './services/notifications';
 import { attachFormat, compareScripts, lineKey, readDocxFormat, readDocxPageCount } from './services/scriptFormat';
 import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
 import { ScheduleTab } from './components/ScheduleTab';
@@ -103,6 +103,19 @@ export function App() {
       shotDays: [...(prev.shotDays ?? []).filter((r) => r.date !== record.date), record],
     }));
   };
+
+  // Trả lời "Có quay / Đoàn nghỉ" ngay trên thông báo
+  useEffect(() => {
+    if (!loaded) return;
+    return listenShootAnswer((date, status) => {
+      setState((prev) => {
+        const record: ShotRecord = { date, status, missed: [], pages: 0, confirmed: status === 'off' };
+        const others = (prev.shotDays ?? []).filter((r) => r.date !== date);
+        return { ...prev, shotDays: refreshShotDays([...others, record], prev.schedules) };
+      });
+      window.alert(status === 'shot' ? 'Đã ghi: hôm đó có quay.' : 'Đã ghi: đoàn nghỉ.');
+    });
+  }, [loaded]);
 
   // Ngày đã qua được ghi vào sổ ngày quay (mặc định quay đủ)
   useEffect(() => {
