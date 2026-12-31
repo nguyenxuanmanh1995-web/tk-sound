@@ -102,7 +102,7 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   const totals = shootingTotals(shotDays);
   // Ngày đã qua gần nhất mà bạn chưa trả lời
-  const waiting = [...shotDays].filter((r) => !r.confirmed).sort((a, b) => b.date.localeCompare(a.date))[0];
+  const waiting = [...shotDays].filter((r) => !r.confirmed && r.date < todayKey()).sort((a, b) => b.date.localeCompare(a.date))[0];
   const waitingDay = waiting && days.find((d) => dateKey(d.dateLabel) === waiting.date);
 
   /** Gắn bảng lịch nguyên bản vào từng ngày, không dùng AI */
