@@ -5,6 +5,7 @@ import { INITIAL_STATE, loadAppState, saveAppState } from './services/storage';
 import { extractScriptText } from './services/fileParsers';
 import { dateKey, refreshShotDays, sortDays } from './services/shooting';
 import { PagesProgress } from './components/PagesProgress';
+import { PastDays } from './components/DayBoard';
 import { enableNotifications, listenShootAnswer, syncNotifications } from './services/notifications';
 import { attachFormat, compareScripts, lineKey, readDocxFormat, readDocxPageCount } from './services/scriptFormat';
 import { analyzeScriptWithGemini, reviseOffTrackWithGemini, reviseScenesWithGemini } from './services/geminiService';
@@ -647,6 +648,7 @@ export function App() {
 
         {activeTab === 'settings' && (
           <div className="space-y-4">
+            <PastDays schedules={state.schedules} records={state.shotDays ?? []} onChange={handleShotChange} />
             <PagesProgress
               projects={state.projects}
               records={state.shotDays ?? []}
