@@ -79,8 +79,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
   const [openScript, setOpenScript] = useState('');
 
   const showScene = (dayId: string, sceneKeyText: string) => {
-    const found = schedules.find((d) => d.id === dayId);
-    if (found) setView(dateKey(found.dateLabel) >= todayKey() ? 'next' : 'done');
     setSelectedDayId(dayId);
     setFocusScene(sceneKeyText);
     setTimeout(() => document.getElementById('pd-dang-tim')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
@@ -89,13 +87,9 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
   // Xếp ngày từ trái qua phải; mở sẵn hôm nay hoặc ngày quay gần nhất sắp tới
   const days = sortDays(schedules);
-  // Hai tab: sắp quay (từ hôm nay) và đã quay (ngày đã qua)
-  const [view, setView] = useState<'next' | 'done'>('next');
-  const visibleDays = days.filter((d) => (dateKey(d.dateLabel) >= todayKey()) === (view === 'next'));
-  const activeDay =
-    visibleDays.find((s) => s.id === selectedDayId) ||
-    (view === 'next' ? visibleDays[0] : visibleDays[visibleDays.length - 1]) ||
-    null;
+  // Chỉ hiện từ hôm nay trở đi; ngày cũ xem trong Cài đặt (trừ khi mở từ ô tìm kiếm)
+  const visibleDays = days.filter((d) => dateKey(d.dateLabel) >= todayKey() || d.id === selectedDayId);
+  const activeDay = visibleDays.find((s) => s.id === selectedDayId) || visibleDays[0] || null;
   useEffect(() => {
     document.getElementById('ngay-dang-chon')?.scrollIntoView({ inline: 'center', block: 'nearest' });
   }, [activeDay?.id]);
@@ -339,35 +333,6 @@ export const ScheduleTab: React.FC<ScheduleTabProps> = ({
 
         </div>
       </details>
-
-      <div className="grid grid-cols-2 gap-2">
-        {(['next', 'done'] as const).map((key) => (
-          <button
-            key={key}
-            onClick={() => {
-              setView(key);
-              setSelectedDayId(null);
-            }}
-            className={`rounded-xl py-2.5 text-sm font-semibold border ${
-              view === key ? 'bg-amber-500 border-amber-500 text-slate-950' : 'border-slate-700 text-slate-300'
-            }`}
-          >
-            {key === 'next' ? 'Sắp quay' : 'Đã quay'}
-          </button>
-        ))}
-      </div>
-      {view === 'done' && (
-        <div className="rounded-xl border border-slate-700 p-3 space-y-1 text-xs text-slate-300">
-          {[...shotDays]
-            .filter((r) => r.status === 'shot')
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .map((r) => (
-              <p key={r.date}>
-                {showDate(r.date)}: {r.pages ? `${r.pages} trang` : 'chưa có số trang (tải ảnh lịch ngày này)'}
-              </p>
-            ))}
-        </div>
-      )}
 
       {/* Day selector pills */}
       {schedules.length > 0 && (

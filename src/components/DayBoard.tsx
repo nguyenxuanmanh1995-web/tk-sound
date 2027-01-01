@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { ScheduleDay, ShotRecord } from '../types';
-import { dateKey, pagesShot, round1, scenesOfDay, showDate, toNumber, todayKey } from '../services/shooting';
+import { dateKey, fixWeekday, pagesShot, round1, scenesOfDay, showDate, sortDays, toNumber, todayKey } from '../services/shooting';
 
 /** Lịch cả ngày: bảng giống file Excel, hoặc ảnh lịch đã tải lên */
 export const DaySchedule: React.FC<{ day: ScheduleDay }> = ({ day }) => {
@@ -152,5 +152,60 @@ export const DayPages: React.FC<{ day: ScheduleDay; onSave: (day: ScheduleDay) =
         ))}
       </details>
     </div>
+  );
+};
+
+interface PastDaysProps {
+  schedules: ScheduleDay[];
+  records: ShotRecord[];
+  onChange: (record: ShotRecord) => void;
+}
+
+/** Lịch đã quay (xem trong Cài đặt) */
+export const PastDays: React.FC<PastDaysProps> = ({ schedules, records, onChange }) => {
+  const [open, setOpen] = useState('');
+  const byDate = new Map(sortDays(schedules).map((d) => [dateKey(d.dateLabel), d]));
+  const dates = [...new Set([...byDate.keys(), ...records.map((r) => r.date)])]
+    .filter((key) => key && key < todayKey())
+    .sort();
+
+  return (
+    <details className="rounded-2xl bg-slate-900 border border-slate-800 p-4">
+      <summary className="font-semibold text-slate-100">Lịch đã quay</summary>
+      <div className="space-y-2 mt-3">
+        {!dates.length && <p className="text-xs text-slate-400">Chưa có ngày nào.</p>}
+        {dates.map((key) => {
+          const day = byDate.get(key);
+          const record = records.find((r) => r.date === key);
+          const status =
+            record?.status === 'off'
+              ? 'đoàn nghỉ'
+              : record?.status === 'shot'
+                ? record.pages
+                  ? `${record.pages} trang`
+                  : 'đã quay, chưa có số trang'
+                : 'chưa tích';
+          return (
+            <div key={key} className="space-y-2">
+              <button
+                onClick={() => setOpen(open === key ? '' : key)}
+                className="w-full text-left rounded-lg bg-slate-800 p-2.5 text-sm text-slate-200"
+              >
+                {fixWeekday('Thứ 2', key)} {showDate(key)}: {status}
+              </button>
+              {open === key &&
+                (day ? (
+                  <>
+                    <DaySchedule day={day} />
+                    <ShotControl day={day} record={record} onChange={onChange} />
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-400">Chưa có lịch của ngày này. Hãy tải ảnh lịch lên.</p>
+                ))}
+            </div>
+          );
+        })}
+      </div>
+    </details>
   );
 };
