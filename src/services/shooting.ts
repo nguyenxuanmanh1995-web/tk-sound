@@ -34,6 +34,7 @@ export const sortDays = (days: ScheduleDay[]) =>
       const key = dateKey(day.dateLabel);
       return {
         ...day,
+        dateLabel: key ? showDate(key) : day.dateLabel,
         dayTitle: fixWeekday(day.dayTitle, key),
         table: day.table && { ...day.table, title: fixWeekday(day.table.title, key) },
       };
